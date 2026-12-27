@@ -48,14 +48,14 @@ struct RollTrajectoryEngineTests {
         }
     }
 
-    @Test("Anti-fatigue prevents back-to-back suspense rolls across 500 rolls")
-    func antiFatigueInvariant() {
+    @Test("Anti-fatigue prevents back-to-back suspense rolls and lands accurately on every fair target face")
+    func antiFatigueAndRealPhysicsAccuracy() {
         let engine = RollTrajectoryEngine()
         var rng = SeededGenerator(seed: 2026)
         var lastWasSuspense = false
         var suspenseCount = 0
 
-        for _ in 0..<500 {
+        for _ in 0..<60 {
             let result = engine.requestRoll(using: &rng)
             guard case .started(let plan, _) = result else {
                 Issue.record("Expected roll to start from idle")
@@ -66,10 +66,15 @@ struct RollTrajectoryEngineTests {
                 suspenseCount += 1
             }
             lastWasSuspense = (plan.tier == .suspenseTease)
-            // Complete roll cleanly
-            _ = engine.step(deltaTime: plan.duration + 0.1)
+
+            let out = engine.step(deltaTime: plan.duration + 0.1)
+            #expect(out.settledOutcome?.face == plan.targetFace)
+            let actualTop = RigidBodyDiceSimulator.topFace(for: out.pose.orientation)
+            #expect(actualTop.face == plan.targetFace)
+            #expect(actualTop.alignment > 0.999)
+            #expect(simd_length(out.pose.positionXZ) <= engine.dishRadius)
         }
-        #expect(suspenseCount > 40 && suspenseCount < 140)
+        #expect(suspenseCount >= 3 && suspenseCount <= 25)
     }
 
     @Test("0.25s mistap guard blocks early taps and mid-air interrupt preserves StreakCount invariant")

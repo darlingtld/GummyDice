@@ -124,7 +124,7 @@ private struct GummyParticle {
 @MainActor
 @Observable
 final class GummyDiceSceneController {
-    let engine = RollTrajectoryEngine(edgeLength: 0.06, cornerRadius: 0.015, initialFace: 6)
+    let engine = RollTrajectoryEngine(edgeLength: 0.06, cornerRadius: 0.015, dishRadius: 0.0888, initialFace: 6)
 
     // Observable UI state
     var hasEverRolled: Bool = false
@@ -337,8 +337,10 @@ final class GummyDiceSceneController {
     private func spawnOutcomeParticles(mood: OutcomeMoodTier, multiplier: Float) {
         clearParticles()
 
+        let restXZ = engine.currentPose.positionXZ
+
         if mood == .poutyOne {
-            // 1-point pouty cute blue water droplets gently drifting upward
+            // 1-point pouty cute blue water droplets gently drifting upward above die's real resting position
             let dropCount = multiplier > 1.2 ? 3 : 2
             let mesh = MeshResource.generateSphere(radius: 0.0042)
             var mat = PhysicallyBasedMaterial()
@@ -349,7 +351,7 @@ final class GummyDiceSceneController {
             for i in 0..<dropCount {
                 let entity = ModelEntity(mesh: mesh, materials: [mat])
                 let xOff = (Float(i) - Float(dropCount - 1) * 0.5) * 0.022
-                entity.position = SIMD3<Float>(xOff, engine.edgeLength * 0.92, -0.008)
+                entity.position = SIMD3<Float>(restXZ.x + xOff, engine.edgeLength * 0.92, restXZ.y - 0.008)
                 particleRoot.addChild(entity)
                 particles.append(GummyParticle(
                     entity: entity,
@@ -388,7 +390,7 @@ final class GummyDiceSceneController {
             let entity = ModelEntity(mesh: useStar ? starMesh : sphereMesh, materials: [mat])
             let angle = (Float(i) / Float(count)) * (.pi * 2) + Float.random(in: -0.25...0.25)
             let speed = Float.random(in: 0.07...0.15) * (mood == .luckySix ? 1.25 : 0.85)
-            entity.position = SIMD3<Float>(0, engine.edgeLength * 0.65, 0)
+            entity.position = SIMD3<Float>(restXZ.x, engine.edgeLength * 0.65, restXZ.y)
             particleRoot.addChild(entity)
 
             particles.append(GummyParticle(
