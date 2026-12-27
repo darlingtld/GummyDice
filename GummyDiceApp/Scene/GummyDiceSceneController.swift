@@ -25,7 +25,7 @@ final class GummyDiceEntityRig {
         self.cornerRadius = cornerRadius
 
         let shellMesh = MeshResource.generateBox(size: edgeLength, cornerRadius: cornerRadius)
-        let coreMesh = MeshResource.generateBox(size: edgeLength * 0.60, cornerRadius: cornerRadius * 0.60)
+        let coreMesh = MeshResource.generateBox(size: edgeLength * 0.48, cornerRadius: cornerRadius * 0.48)
 
         self.shellEntity = ModelEntity(mesh: shellMesh)
         self.shellEntity.name = "GummyDiceShell"
@@ -71,28 +71,23 @@ final class GummyDiceEntityRig {
     }
 
     func applyTheme(_ theme: DiceFlavorTheme, isDarkMode: Bool, coreBoost: Float = 0) {
-        // Juicy luminous translucent gummy outer shell (bright candy glow, zero gray cast)
+        // Glossy milky-candy gummy shell: pure luminous pastel color + high-gloss clearcoat, zero see-through muddiness
         var shellMat = PhysicallyBasedMaterial()
         shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
-        shellMat.roughness = .init(floatLiteral: 0.06)
+        shellMat.roughness = .init(floatLiteral: 0.14)
         shellMat.metallic = .init(floatLiteral: 0.0)
         shellMat.clearcoat = .init(floatLiteral: 1.0)
         shellMat.clearcoatRoughness = .init(floatLiteral: 0.04)
         shellMat.sheen = .init(tint: .white)
-        shellMat.blending = .transparent(opacity: .init(floatLiteral: isDarkMode ? 0.56 : 0.62))
+        shellMat.blending = .opaque
         shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
-        shellMat.emissiveIntensity = (isDarkMode ? 0.42 : 0.52) + coreBoost * 0.35
+        shellMat.emissiveIntensity = (isDarkMode ? 0.42 : 0.36) + coreBoost * 0.45
         shellEntity.model?.materials = [shellMat]
 
-        // Glowing candy inner sugar core (gives signature translucent gummy depth!)
-        var coreMat = PhysicallyBasedMaterial()
-        coreMat.baseColor = .init(tint: theme.innerCoreColor.uiColor)
-        coreMat.roughness = .init(floatLiteral: 0.28)
-        coreMat.emissiveColor = .init(color: theme.innerCoreColor.uiColor)
-        coreMat.emissiveIntensity = (isDarkMode ? 1.35 : 0.72) + coreBoost * 1.1
-        coreEntity.model?.materials = [coreMat]
+        // Inner core hidden under opaque milky shell so zero hard box silhouettes compete with pips
+        coreEntity.isEnabled = false
 
-        // Kawaii Face Pips textures
+        // Kawaii Face Pips textures (strict back-face culling so opposite faces never bleed through)
         for face in 1...6 {
             guard let faceEntity = faceEntities[face] else { continue }
             if let tex = try? KawaiiFaceTextureFactory.makeTexture(face: face, theme: theme) {
@@ -100,6 +95,7 @@ final class GummyDiceEntityRig {
                 mat.color = .init(tint: .white, texture: .init(tex))
                 mat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
                 mat.opacityThreshold = 0.02
+                mat.faceCulling = .back
                 faceEntity.model?.materials = [mat]
             }
         }
