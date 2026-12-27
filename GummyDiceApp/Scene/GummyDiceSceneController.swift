@@ -128,7 +128,6 @@ final class GummyDiceSceneController {
 
     // Observable UI state
     var hasEverRolled: Bool = false
-    var activeStreakBadge: Int? = nil
     var isRolling: Bool = false
 
     // Runtime preferences synced from SwiftUI @AppStorage
@@ -154,7 +153,6 @@ final class GummyDiceSceneController {
     // Feedback controllers
     private let audio = JellyAudioSynthesizer()
     private let haptics = GummyHapticsController()
-    private var streakBadgeTask: Task<Void, Never>?
     private var isSceneBuilt = false
 
     func buildSceneIfNeeded(theme: DiceFlavorTheme, isDarkMode: Bool) {
@@ -314,23 +312,10 @@ final class GummyDiceSceneController {
 
         if isDoubleStreak || isTriplePlus {
             coreFlashAge = 0
-            showStreakBadge(outcome.streakCount)
         }
         if isTriplePlus {
             rippleAge = 0
             rippleRingEntity?.isEnabled = true
-        }
-    }
-
-    private func showStreakBadge(_ count: Int) {
-        streakBadgeTask?.cancel()
-        activeStreakBadge = count
-        streakBadgeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.25))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) {
-                self?.activeStreakBadge = nil
-            }
         }
     }
 

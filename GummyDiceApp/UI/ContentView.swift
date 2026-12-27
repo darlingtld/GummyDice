@@ -54,12 +54,6 @@ struct ContentView: View {
                 topRightControls
                 Spacer()
 
-                if let streak = controller.activeStreakBadge {
-                    streakPill(streak)
-                        .transition(.scale(scale: 0.75).combined(with: .opacity))
-                        .padding(.bottom, 10)
-                }
-
                 if !controller.hasEverRolled {
                     Text("轻点一下")
                         .font(.system(.subheadline, design: .rounded, weight: .medium))
@@ -73,7 +67,6 @@ struct ContentView: View {
                     .padding(.bottom, 22)
             }
             .padding(.horizontal, 20)
-            .animation(.spring(response: 0.32, dampingFraction: 0.78), value: controller.activeStreakBadge)
             .animation(.easeOut(duration: 0.35), value: controller.hasEverRolled)
         }
         .onAppear {
@@ -146,28 +139,6 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-    }
-
-    private func streakPill(_ count: Int) -> some View {
-        Text("×\(count)")
-            .font(.system(size: 20, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: count >= 3
-                                ? [Color(red: 1.0, green: 0.42, blue: 0.68), Color(red: 1.0, green: 0.75, blue: 0.22), Color(red: 0.42, green: 0.85, blue: 1.0)]
-                                : [activeTheme.shellColor.swiftUIColor, activeTheme.innerCoreColor.swiftUIColor],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-            )
-            .shadow(color: activeTheme.innerCoreColor.swiftUIColor.opacity(0.38), radius: 12, y: 4)
-            .allowsHitTesting(false)
     }
 
     private var flavorCapsule: some View {
