@@ -63,6 +63,9 @@ public enum RigidBodyDiceSimulator {
         public var wallRestitution: Float
         public var friction: Float
         public var rollingDrag: Float
+        public var yawDrag: Float
+        public var saucerSlope: Float
+        public var maxSwayRadius: Float
         public var maxDuration: Double
     }
 
@@ -119,11 +122,11 @@ public enum RigidBodyDiceSimulator {
         let initSupport = RoundedCubeMath.supportHeight(orientation: q, edgeLength: edgeLength, cornerRadius: cornerRadius)
         if p.y < initSupport { p.y = initSupport }
 
-        // Subtle physical damped-spring jelly squash driven ONLY by real impact forces
+        // Subtle high-durometer silicone micro-cushion on hard impacts only (no exaggerated cartoon wobble)
         var squashDisp: Float = 0.0
         var squashVel: Float = 0.0
-        let springOmega: Float = 36.0
-        let springDamping: Float = 11.0
+        let springOmega: Float = 48.0
+        let springDamping: Float = 18.0
 
         var keyframes: [PhysicsKeyframe] = []
         var impacts: [PhysicsImpact] = []
@@ -149,8 +152,12 @@ public enum RigidBodyDiceSimulator {
         for stepIdx in 1...maxSteps {
             currentTime = Double(stepIdx) * Double(dt)
 
-            // 1. Gravity & semi-implicit Euler integration
+            // 1. Gravity + gentle saucer centering while moving (never slides artificially once nearly at rest)
             v.y -= gravity * dt
+            if hypot(v.x, v.z) > 0.035 || p.y > edgeLength * 0.58 {
+                v.x += (-params.saucerSlope * p.x - 2.0 * v.x) * dt
+                v.z += (-params.saucerSlope * p.z - 2.0 * v.z) * dt
+            }
             p += v * dt
 
             let wSpeed = simd_length(w)
@@ -179,21 +186,36 @@ public enum RigidBodyDiceSimulator {
             let d7 =  rx + ry + rz
 
             for iter in 0..<3 {
-                // Fast-path AABB check: skip tabletop loop when cube is airborne
+                // Symmetric Contact-Manifold floor solver:
+                // 1 corner -> full corner torque; 2 corners -> exact edge torque; 4 corners -> zero phantom rocking!
                 if p.y - (abs(rx.y) + abs(ry.y) + abs(rz.y) + cornerRadius) < 0 {
                     touchingTable = true
+                    var contactSum = SIMD3<Float>.zero
+                    var maxPen: Float = 0
+                    var count: Float = 0
+
                     @inline(__always)
-                    func solveFloor(_ d: SIMD3<Float>) {
+                    func accumFloor(_ d: SIMD3<Float>) {
                         let pen = cornerRadius - (p.y + d.y)
                         guard pen > 0 else { return }
-                        let arm = SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
+                        contactSum += SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
+                        if pen > maxPen { maxPen = pen }
+                        count += 1
+                    }
+                    accumFloor(d0); accumFloor(d1); accumFloor(d2); accumFloor(d3)
+                    accumFloor(d4); accumFloor(d5); accumFloor(d6); accumFloor(d7)
+
+                    if count > 0 {
+                        let arm = contactSum / count
                         let vc = v + simd_cross(w, arm)
                         let vn = vc.y
-                        if iter == 0 && -vn > stepMaxTableClosing { stepMaxTableClosing = -vn }
+                        if iter == 0 && stepIdx > 2 && -vn > stepMaxTableClosing {
+                            stepMaxTableClosing = -vn
+                        }
                         let rCrossN = SIMD3<Float>(-arm.z, 0, arm.x)
                         let kn = invMass + invInertia * (rCrossN.x * rCrossN.x + rCrossN.z * rCrossN.z)
-                        let eEff: Float = (vn < -0.16) ? params.restitution : 0.0
-                        let bias: Float = (0.24 / dt) * max(0, pen - 0.00012)
+                        let eEff: Float = (vn < -0.18 && stepIdx > 2) ? params.restitution : 0.0
+                        let bias: Float = min(0.16, (0.20 / dt) * max(0, maxPen - 0.00015))
                         let jn = max(0, (-(1.0 + eEff) * vn + bias) / kn)
                         if jn > 0 {
                             v.y += jn * invMass
@@ -209,19 +231,18 @@ public enum RigidBodyDiceSimulator {
                             }
                         }
                     }
-                    solveFloor(d0); solveFloor(d1); solveFloor(d2); solveFloor(d3)
-                    solveFloor(d4); solveFloor(d5); solveFloor(d6); solveFloor(d7)
                 }
 
-                // Fast-path radial check: skip dish-rim loop when cube is well inside dish
+                // Soft inner containment ring so the die never flies wildly across the whole screen
+                let activeRadius = min(dishRadius, params.maxSwayRadius + edgeLength * 0.56)
                 let boundRho = hypot(p.x, p.z) + edgeLength * 0.87
-                if boundRho > dishRadius {
+                if boundRho > activeRadius {
                     @inline(__always)
                     func solveWall(_ d: SIMD3<Float>) {
                         let wx = p.x + d.x
                         let wz = p.z + d.z
                         let rho = hypot(wx, wz)
-                        let penW = (rho + cornerRadius) - dishRadius
+                        let penW = (rho + cornerRadius) - activeRadius
                         guard penW > 0 && rho > 1e-5 else { return }
                         let normal = SIMD3<Float>(-wx / rho, 0, -wz / rho)
                         let arm = d - cornerRadius * normal
@@ -253,13 +274,33 @@ public enum RigidBodyDiceSimulator {
                 }
             }
 
-            // 3. Hard geometric support clamp (mathematically guarantees zero clipping!)
+            // 3. Hard geometric support clamp + exact gravity tipping torque around lowest support corner/edge!
+            // Without explicit support torque, clamping `p.y = supportY` would suppress penetration-based tipping and leave a 4° tilt hanging.
             let supportY = (abs(rx.y) + abs(ry.y) + abs(rz.y)) + cornerRadius
-            if p.y < supportY {
+            if p.y <= supportY + 0.0003 {
+                touchingTable = true
                 p.y = supportY
                 if v.y < 0 { v.y = 0 }
+                // Vector from center of mass to lowest point(s) of core box (vanishes when flat on a face!)
+                func softSign(_ y: Float) -> Float {
+                    // Smooth deadband within 0.4mm so flat faces have strictly zero residual torque
+                    let s = y / 0.0004
+                    return min(max(s, -1.0), 1.0)
+                }
+                let supportArm = -softSign(rx.y) * rx - softSign(ry.y) * ry - softSign(rz.y) * rz
+                // Normal reaction N = (0, mg, 0) applied at `supportArm` creates torque `supportArm × (0, mg, 0)`
+                let tipTorque = simd_cross(supportArm, SIMD3<Float>(0, gravity, 0))
+                w += (invInertia * tipTorque) * dt
+
+                // Inelastic face-slap loss when flat face clacks onto tabletop (<15° tilt, low yaw spin)
+                let currentAlign = max(abs(rot.columns.0.y), max(abs(rot.columns.1.y), abs(rot.columns.2.y)))
+                if currentAlign > 0.965 && abs(w.y) < 12.0 {
+                    let slapDamp = exp(-14.0 * dt)
+                    w.x *= slapDamp
+                    w.z *= slapDamp
+                }
             }
-            let maxCenterRadius = max(0.005, dishRadius - edgeLength * 0.56)
+            let maxCenterRadius = params.maxSwayRadius
             let centerRho = hypot(p.x, p.z)
             if centerRho > maxCenterRadius {
                 let clampScale = maxCenterRadius / centerRho
@@ -267,12 +308,12 @@ public enum RigidBodyDiceSimulator {
                 p.z *= clampScale
             }
 
-            // 4. Record real physical impacts & kick subtle jelly squash spring
+            // 4. Record real physical impacts & kick subtle high-durometer micro-cushion
             if recordTrace {
-                if stepMaxTableClosing > 0.14 && (currentTime - lastTableImpactTime) > 0.065 {
+                if stepMaxTableClosing > 0.12 && (currentTime - lastTableImpactTime) > 0.055 {
                     lastTableImpactTime = currentTime
                     impacts.append(PhysicsImpact(time: currentTime, surface: .tabletop, speed: stepMaxTableClosing))
-                    squashVel -= min(stepMaxTableClosing * 1.45, 3.6)
+                    squashVel -= min(stepMaxTableClosing * 0.55, 1.1)
                 }
                 if stepMaxWallClosing > 0.16 && (currentTime - lastWallImpactTime) > 0.075 {
                     lastWallImpactTime = currentTime
@@ -280,17 +321,20 @@ public enum RigidBodyDiceSimulator {
                 }
             }
 
-            // 5. Realistic air & tabletop rolling resistance
-            let linDrag: Float = touchingTable ? (params.rollingDrag * 0.55) : 0.12
-            let angDrag: Float = touchingTable ? params.rollingDrag : 0.15
+            // 5. Realistic air & tabletop rolling resistance (separate yaw drag preserves top-spin gyro throws!)
+            let linDrag: Float = touchingTable ? (params.rollingDrag * 0.85) : 0.15
+            let tumbleDrag: Float = touchingTable ? params.rollingDrag : 0.14
+            let ySpinDrag: Float = touchingTable ? params.yawDrag : 0.10
             v *= exp(-linDrag * dt)
-            w *= exp(-angDrag * dt)
+            w.x *= exp(-tumbleDrag * dt)
+            w.z *= exp(-tumbleDrag * dt)
+            w.y *= exp(-ySpinDrag * dt)
 
             if recordTrace {
                 let acc = -springOmega * springOmega * squashDisp - springDamping * squashVel
                 squashVel += acc * dt
                 squashDisp += squashVel * dt
-                let scaleY = min(max(1.0 + squashDisp, 0.84), 1.14)
+                let scaleY = min(max(1.0 + squashDisp, 0.94), 1.03)
 
                 keyframes.append(PhysicsKeyframe(
                     time: currentTime,
@@ -301,13 +345,18 @@ public enum RigidBodyDiceSimulator {
                 ))
             }
 
-            // 6. Natural physical rest check
+            // 6. Crisp flat-face static stiction & natural rest check (prevents mushy floating-point tail decay)
             let faceCheck = topFace(for: q)
             let linSpeed = simd_length(v)
             let angSpeed = simd_length(w)
-            if touchingTable && linSpeed < 0.016 && angSpeed < 0.24 && faceCheck.alignment > 0.9985 {
+            if touchingTable && faceCheck.alignment > 0.992 && linSpeed < 0.06 && angSpeed < 1.6 {
+                v.x *= 0.72
+                v.z *= 0.72
+                w *= 0.76
+            }
+            if touchingTable && linSpeed < 0.020 && angSpeed < 0.35 && faceCheck.alignment > 0.9975 {
                 settledCounter += 1
-                if settledCounter >= 7 { // ~0.058s genuinely at rest
+                if settledCounter >= 5 {
                     break
                 }
             } else {

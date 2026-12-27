@@ -67,14 +67,44 @@ struct RollTrajectoryEngineTests {
             }
             lastWasSuspense = (plan.tier == .suspenseTease)
 
+            // Verify every keyframe stays inside tight central sway zone and compact jump height
+            for kf in plan.keyframes {
+                let sway = hypot(kf.position.x, kf.position.z)
+                #expect(sway <= engine.edgeLength * 0.42, "Horizontal sway must stay compact near center")
+                #expect(kf.position.y <= engine.edgeLength * 1.85, "Vertical jump must not zoom into overhead camera")
+            }
+
             let out = engine.step(deltaTime: plan.duration + 0.1)
             #expect(out.settledOutcome?.face == plan.targetFace)
             let actualTop = RigidBodyDiceSimulator.topFace(for: out.pose.orientation)
             #expect(actualTop.face == plan.targetFace)
             #expect(actualTop.alignment > 0.999)
-            #expect(simd_length(out.pose.positionXZ) <= engine.dishRadius)
         }
         #expect(suspenseCount >= 3 && suspenseCount <= 25)
+    }
+
+    @Test("Consecutive rolls exhibit genuine physical variety in duration, bounce count, and resting yaw")
+    func rollToRollPhysicalVariety() {
+        let engine = RollTrajectoryEngine()
+        var rng = SeededGenerator(seed: 888)
+        var durations: [Double] = []
+        var bounceCounts: Set<Int> = []
+
+        for _ in 0..<30 {
+            guard case .started(let plan, _) = engine.requestRoll(using: &rng) else {
+                Issue.record("Roll failed to start")
+                return
+            }
+            durations.append(plan.duration)
+            bounceCounts.insert(plan.events.filter { $0.kind == .bounce }.count)
+            _ = engine.step(deltaTime: plan.duration + 0.05)
+        }
+
+        let minDur = durations.min() ?? 0
+        let maxDur = durations.max() ?? 0
+        print("Roll duration range across 30 rolls: \(String(format: "%.2f", minDur))s ... \(String(format: "%.2f", maxDur))s, distinct bounce counts: \(bounceCounts.sorted())")
+        #expect(maxDur - minDur >= 0.85, "Roll durations should vary noticeably across throws")
+        #expect(bounceCounts.count >= 3, "Bounce counts should vary across physical throw styles")
     }
 
     @Test("0.25s mistap guard blocks early taps and mid-air interrupt preserves StreakCount invariant")

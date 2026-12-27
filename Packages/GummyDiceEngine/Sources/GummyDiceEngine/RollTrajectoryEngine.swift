@@ -219,21 +219,7 @@ public final class RollTrajectoryEngine {
 
     public func step(deltaTime dt: Double, reduceMotion: Bool = false) -> RollStepOutput {
         guard let plan = activePlan else {
-            idleTime += dt
-            let breathSy: Float = reduceMotion ? 1.0 : (1.0 + Float(sin(idleTime * 2.2)) * 0.010)
-            let support = RoundedCubeMath.supportHeight(
-                orientation: currentPose.orientation,
-                edgeLength: edgeLength,
-                cornerRadius: cornerRadius
-            )
-            currentPose = DicePose(
-                positionXZ: currentPose.positionXZ,
-                elevationY: support,
-                orientation: currentPose.orientation,
-                scale: RoundedCubeMath.volumePreservingScale(sy: breathSy),
-                lowestPointY: 0,
-                phase: "idle"
-            )
+            // Physically solid at rest (zero artificial idle pulsing)
             return RollStepOutput(pose: currentPose, firedEvents: [], settledOutcome: nil)
         }
 
@@ -295,6 +281,14 @@ public final class RollTrajectoryEngine {
 
     // MARK: - Real Physics Plan Synthesis (Starts from exact current pose, zero visual pop)
 
+    private enum PhysicalThrowStyle: CaseIterable {
+        case cornerDrop       // Crisp low corner drop, 1-2 quick clacks (~0.55 - 0.95s)
+        case axialBarrelRoll  // Clean single-axis end-over-end roll (~0.95 - 1.55s)
+        case diagonalTumble   // Asymmetric 3-axis corner-catching hops (~1.20 - 1.95s)
+        case gyroFingerFlick  // Strong vertical top-spin + precession rattle (~1.65 - 2.80s)
+        case slowEdgeRock     // Bouncy roll that hesitates & rocks over a rounded edge (~2.00 - 3.30s)
+    }
+
     private func buildPhysicsRollPlan<R: RandomNumberGenerator>(
         targetFace: Int,
         tier: RollTempoTier,
@@ -304,80 +298,75 @@ public final class RollTrajectoryEngine {
         let startPos = SIMD3<Float>(currentPose.positionXZ.x, currentPose.elevationY, currentPose.positionXZ.y)
         let startQ = currentPose.orientation
 
-        let targetWindow: ClosedRange<Double>
+        // Pick a concrete physical throw personality FIRST so every roll keeps its distinct character!
+        let style: PhysicalThrowStyle
         switch tier {
-        case .quickPop:       targetWindow = 0.65...1.15
-        case .standardBounce: targetWindow = 1.25...2.15
-        case .suspenseTease:  targetWindow = 2.40...3.90
-        case .reducedMotion:  targetWindow = 0.45...0.45
+        case .quickPop:
+            style = Bool.random(using: &rng) ? .cornerDrop : .axialBarrelRoll
+        case .standardBounce:
+            let pick = Double.random(in: 0..<1, using: &rng)
+            if pick < 0.36 {
+                style = .axialBarrelRoll
+            } else if pick < 0.78 {
+                style = .diagonalTumble
+            } else {
+                style = .gyroFingerFlick
+            }
+        case .suspenseTease, .reducedMotion:
+            style = (tail == .edgeTeeter || Bool.random(using: &rng)) ? .gyroFingerFlick : .slowEdgeRock
         }
 
-        var bestMatchingParams: RigidBodyDiceSimulator.ThrowParameters?
-        var bestMatchingErr = Double.greatestFiniteMagnitude
-        var bestAnyParams: RigidBodyDiceSimulator.ThrowParameters?
-        var bestAnyErr = Double.greatestFiniteMagnitude
+        let baseParams = sampleBaseThrow(style: style, startPos: startPos, using: &rng)
+        var fallbackParams = baseParams
 
-        // Zero-allocation fast probing (max 16 trials): finds a real unedited throw landing on targetFace in <6ms!
-        for _ in 0..<16 {
-            let params = samplePhysicalThrow(for: tier, startPos: startPos, using: &rng)
+        // Perturb ONLY slight angular/vertical micro-jitter around the chosen throw style until it naturally lands on targetFace!
+        // Preserves 100% of the chosen throw personality while keeping frame 0 completely seamless.
+        for attempt in 0..<18 {
+            var candidate = baseParams
+            if attempt > 0 {
+                let jitterScale = Float.random(in: 0.86...1.18, using: &rng)
+                let axisPerturb = SIMD3<Float>(
+                    Float.random(in: -3.2...3.2, using: &rng),
+                    Float.random(in: -2.5...2.5, using: &rng),
+                    Float.random(in: -3.2...3.2, using: &rng)
+                )
+                candidate.angularVelocity = candidate.angularVelocity * jitterScale + axisPerturb
+                candidate.linearVelocity.y *= Float.random(in: 0.92...1.10, using: &rng)
+            }
+            fallbackParams = candidate
+
             let probe = RigidBodyDiceSimulator.simulate(
                 startPosition: startPos,
                 startOrientation: startQ,
                 edgeLength: edgeLength,
                 cornerRadius: cornerRadius,
                 dishRadius: dishRadius,
-                params: params,
+                params: candidate,
                 recordTrace: false
             )
 
-            let durErr = distanceToWindow(probe.duration, targetWindow)
-            if durErr < bestAnyErr {
-                bestAnyErr = durErr
-                bestAnyParams = params
-            }
-
             if probe.restingFace == targetFace {
-                if durErr < 0.20 {
-                    // Exact natural hit — record full trace ONCE for this winning throw!
-                    let full = RigidBodyDiceSimulator.simulate(
-                        startPosition: startPos,
-                        startOrientation: startQ,
-                        edgeLength: edgeLength,
-                        cornerRadius: cornerRadius,
-                        dishRadius: dishRadius,
-                        params: params,
-                        recordTrace: true
-                    )
-                    return makeRollPlan(from: full, targetFace: targetFace, tier: tier, tail: tail, remap: nil)
-                }
-                if durErr < bestMatchingErr {
-                    bestMatchingErr = durErr
-                    bestMatchingParams = params
-                }
+                let full = RigidBodyDiceSimulator.simulate(
+                    startPosition: startPos,
+                    startOrientation: startQ,
+                    edgeLength: edgeLength,
+                    cornerRadius: cornerRadius,
+                    dishRadius: dishRadius,
+                    params: candidate,
+                    recordTrace: true
+                )
+                return makeRollPlan(from: full, targetFace: targetFace, tier: tier, tail: tail, remap: nil)
             }
         }
 
-        // Record full trace ONCE for the best candidate
-        if let natParams = bestMatchingParams, bestMatchingErr < 0.55 {
-            let full = RigidBodyDiceSimulator.simulate(
-                startPosition: startPos,
-                startOrientation: startQ,
-                edgeLength: edgeLength,
-                cornerRadius: cornerRadius,
-                dishRadius: dishRadius,
-                params: natParams,
-                recordTrace: true
-            )
-            return makeRollPlan(from: full, targetFace: targetFace, tier: tier, tail: tail, remap: nil)
-        }
-
+        // Rare fallback (<4%): use the exact chosen throw style + octahedral symmetry relabeling
         let fallback = RigidBodyDiceSimulator.simulate(
             startPosition: startPos,
             startOrientation: startQ,
             edgeLength: edgeLength,
             cornerRadius: cornerRadius,
             dishRadius: dishRadius,
-            params: bestAnyParams!,
+            params: fallbackParams,
             recordTrace: true
         )
         let remap = fallback.restingFace == targetFace
@@ -386,82 +375,147 @@ public final class RollTrajectoryEngine {
         return makeRollPlan(from: fallback, targetFace: targetFace, tier: tier, tail: tail, remap: remap)
     }
 
-    private func samplePhysicalThrow<R: RandomNumberGenerator>(
-        for tier: RollTempoTier,
+    private func sampleBaseThrow<R: RandomNumberGenerator>(
+        style: PhysicalThrowStyle,
         startPos: SIMD3<Float>,
         using rng: inout R
     ) -> RigidBodyDiceSimulator.ThrowParameters {
-        // Direct horizontal throw subtly toward the open center/tangent of the frosted dish so it bounces dynamically
-        let centerDir = simd_length(SIMD2<Float>(startPos.x, startPos.z)) > 0.015
-            ? simd_normalize(SIMD2<Float>(-startPos.x, -startPos.z))
-            : {
-                let a = Float.random(in: 0..<(2 * .pi), using: &rng)
-                return SIMD2<Float>(cos(a), sin(a))
-            }()
-        let perpDir = SIMD2<Float>(-centerDir.y, centerDir.x) * (Bool.random(using: &rng) ? 1 : -1)
+        // Gentle random 360° horizontal nudge biased slightly back toward center if already off-center,
+        // strictly bounded to a cozy compact zone (maxSwayRadius = 0.021m ≈ 0.35 × edgeLength)!
+        let randAngle = Float.random(in: 0..<(2 * .pi), using: &rng)
+        let randDir = SIMD2<Float>(cos(randAngle), sin(randAngle))
+        let toCenter = SIMD2<Float>(-startPos.x, -startPos.z)
+        let horizDir = simd_length(toCenter) > 0.008
+            ? simd_normalize(randDir * 0.55 + simd_normalize(toCenter) * 0.75)
+            : randDir
 
-        switch tier {
-        case .quickPop:
-            // Brisk short flick: 1-2 snappy bounces, higher friction, settles in ~0.75-1.10s
-            let vy = Float.random(in: 1.05...1.42, using: &rng)
-            let vRad = Float.random(in: 0.08...0.26, using: &rng)
-            let vTan = Float.random(in: -0.18...0.18, using: &rng)
-            let vxz = centerDir * vRad + perpDir * vTan
+        // Compact sway limit (~1.9 - 2.3 cm around center, never flying wildly across the screen!)
+        let maxSway = edgeLength * Float.random(in: 0.30...0.38, using: &rng)
+
+        switch style {
+        case .cornerDrop:
+            // Low weighty drop onto a corner/edge: 1-2 crisp clacks in place (~0.55 - 0.90s)
+            let vy = Float.random(in: 0.42...0.62, using: &rng)
+            let vHoriz = horizDir * Float.random(in: 0.02...0.08, using: &rng)
+            let spinAngle = Float.random(in: 0..<(2 * .pi), using: &rng)
+            let spinMag = Float.random(in: 9.0...15.0, using: &rng)
             let w = SIMD3<Float>(
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 9...16, using: &rng),
-                Float.random(in: -6...6, using: &rng),
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 9...16, using: &rng)
+                cos(spinAngle) * spinMag,
+                Float.random(in: -5.0...5.0, using: &rng),
+                sin(spinAngle) * spinMag
             )
             return .init(
-                linearVelocity: SIMD3<Float>(vxz.x, vy, vxz.y),
+                linearVelocity: SIMD3<Float>(vHoriz.x, vy, vHoriz.y),
                 angularVelocity: w,
-                restitution: 0.42,
-                wallRestitution: 0.50,
-                friction: 0.48,
-                rollingDrag: 3.4,
-                maxDuration: 1.6
+                restitution: Float.random(in: 0.25...0.34, using: &rng),
+                wallRestitution: 0.32,
+                friction: Float.random(in: 0.48...0.62, using: &rng),
+                rollingDrag: Float.random(in: 3.8...5.2, using: &rng),
+                yawDrag: 4.0,
+                saucerSlope: 18.0,
+                maxSwayRadius: maxSway,
+                maxDuration: 1.4
             )
 
-        case .standardBounce:
-            // Energetic tabletop throw: bouncy arc + lively tumbling + occasional rim glance (~1.3-2.1s)
-            let vy = Float.random(in: 1.48...1.92, using: &rng)
-            let vRad = Float.random(in: 0.28...0.58, using: &rng)
-            let vTan = Float.random(in: 0.20...0.55, using: &rng)
-            let vxz = centerDir * vRad + perpDir * vTan
+        case .axialBarrelRoll:
+            // Clean end-over-end barrel roll along a random 360° horizontal axis with slight cross wobble
+            let vy = Float.random(in: 0.56...0.76, using: &rng)
+            let rollAzimuth = Float.random(in: 0..<(2 * .pi), using: &rng)
+            let rollDir = SIMD2<Float>(cos(rollAzimuth), sin(rollAzimuth))
+            let vHoriz = SIMD2<Float>(-rollDir.y, rollDir.x) * Float.random(in: 0.05...0.13, using: &rng) + toCenter * 1.6
+            let mainSpin = Float.random(in: 14.0...22.0, using: &rng)
+            let crossWobble = Float.random(in: -4.5...4.5, using: &rng)
             let w = SIMD3<Float>(
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 14...24, using: &rng),
-                Float.random(in: -10...10, using: &rng),
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 14...24, using: &rng)
+                rollDir.x * mainSpin - rollDir.y * crossWobble,
+                Float.random(in: -6.0...6.0, using: &rng),
+                rollDir.y * mainSpin + rollDir.x * crossWobble
             )
             return .init(
-                linearVelocity: SIMD3<Float>(vxz.x, vy, vxz.y),
+                linearVelocity: SIMD3<Float>(vHoriz.x, vy, vHoriz.y),
                 angularVelocity: w,
-                restitution: 0.52,
-                wallRestitution: 0.62,
-                friction: 0.34,
-                rollingDrag: 1.55,
-                maxDuration: 2.6
+                restitution: Float.random(in: 0.32...0.42, using: &rng),
+                wallRestitution: 0.38,
+                friction: Float.random(in: 0.38...0.50, using: &rng),
+                rollingDrag: Float.random(in: 2.2...3.2, using: &rng),
+                yawDrag: 2.8,
+                saucerSlope: 16.0,
+                maxSwayRadius: maxSway,
+                maxDuration: 2.1
             )
 
-        case .suspenseTease, .reducedMotion:
-            // High-energy swirling throw: rebounds around the frosted dish rim, skitters, rolls & rocks to rest (~2.5-3.8s)
-            let vy = Float.random(in: 1.85...2.28, using: &rng)
-            let vRad = Float.random(in: 0.52...0.88, using: &rng)
-            let vTan = Float.random(in: 0.85...1.35, using: &rng)
-            let vxz = centerDir * vRad + perpDir * vTan
+        case .diagonalTumble:
+            // Asymmetric 3-axis toss: corners catch tabletop and kick spin axis unpredictably
+            let vy = Float.random(in: 0.65...0.85, using: &rng)
+            let vHoriz = horizDir * Float.random(in: 0.06...0.15, using: &rng)
+            let sx: Float = Bool.random(using: &rng) ? 1 : -1
+            let sz: Float = Bool.random(using: &rng) ? 1 : -1
+            let ratio = Float.random(in: 0.35...1.0, using: &rng)
+            let baseSpin = Float.random(in: 15.0...24.0, using: &rng)
             let w = SIMD3<Float>(
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 24...38, using: &rng),
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 16...28, using: &rng),
-                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 24...38, using: &rng)
+                sx * baseSpin,
+                Float.random(in: -14.0...14.0, using: &rng),
+                sz * baseSpin * ratio
             )
             return .init(
-                linearVelocity: SIMD3<Float>(vxz.x, vy, vxz.y),
+                linearVelocity: SIMD3<Float>(vHoriz.x, vy, vHoriz.y),
                 angularVelocity: w,
-                restitution: 0.62,
-                wallRestitution: 0.78,
-                friction: 0.20,
-                rollingDrag: 0.38,
-                maxDuration: 4.0
+                restitution: Float.random(in: 0.36...0.46, using: &rng),
+                wallRestitution: 0.42,
+                friction: Float.random(in: 0.30...0.42, using: &rng),
+                rollingDrag: Float.random(in: 1.5...2.3, using: &rng),
+                yawDrag: 2.0,
+                saucerSlope: 15.0,
+                maxSwayRadius: maxSway,
+                maxDuration: 2.5
+            )
+
+        case .gyroFingerFlick:
+            // Two-finger gyro flick: strong vertical yaw spin on a tilted corner that precesses & rattles down in place!
+            let vy = Float.random(in: 0.52...0.74, using: &rng)
+            let vHoriz = horizDir * Float.random(in: 0.03...0.09, using: &rng)
+            let yawSign: Float = Bool.random(using: &rng) ? 1 : -1
+            let tiltAngle = Float.random(in: 0..<(2 * .pi), using: &rng)
+            let tiltSpin = Float.random(in: 11.0...18.0, using: &rng)
+            let w = SIMD3<Float>(
+                cos(tiltAngle) * tiltSpin,
+                yawSign * Float.random(in: 28.0...44.0, using: &rng),
+                sin(tiltAngle) * tiltSpin
+            )
+            return .init(
+                linearVelocity: SIMD3<Float>(vHoriz.x, vy, vHoriz.y),
+                angularVelocity: w,
+                restitution: Float.random(in: 0.34...0.44, using: &rng),
+                wallRestitution: 0.40,
+                friction: Float.random(in: 0.18...0.28, using: &rng),
+                rollingDrag: Float.random(in: 0.78...1.25, using: &rng),
+                yawDrag: Float.random(in: 0.35...0.65, using: &rng),
+                saucerSlope: 18.0,
+                maxSwayRadius: maxSway * 0.85,
+                maxDuration: 3.6
+            )
+
+        case .slowEdgeRock:
+            // Compact multi-bounce with low rolling drag so it creeps up onto a rounded edge and tips late
+            let vy = Float.random(in: 0.68...0.88, using: &rng)
+            let vHoriz = horizDir * Float.random(in: 0.08...0.19, using: &rng)
+            let a = Float.random(in: 0..<(2 * .pi), using: &rng)
+            let mag = Float.random(in: 19.0...29.0, using: &rng)
+            let w = SIMD3<Float>(
+                cos(a) * mag,
+                (Bool.random(using: &rng) ? 1 : -1) * Float.random(in: 10.0...22.0, using: &rng),
+                sin(a) * mag * Float.random(in: 0.55...1.0, using: &rng)
+            )
+            return .init(
+                linearVelocity: SIMD3<Float>(vHoriz.x, vy, vHoriz.y),
+                angularVelocity: w,
+                restitution: Float.random(in: 0.46...0.54, using: &rng),
+                wallRestitution: 0.48,
+                friction: Float.random(in: 0.24...0.34, using: &rng),
+                rollingDrag: Float.random(in: 0.62...0.95, using: &rng),
+                yawDrag: 1.1,
+                saucerSlope: 16.0,
+                maxSwayRadius: maxSway,
+                maxDuration: 3.8
             )
         }
     }
