@@ -145,6 +145,7 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					538BA39F09CC8ECAB733CCA8 = {
+						DevelopmentTeam = 76FQ855UFL;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -265,6 +266,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 76FQ855UFL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = GummyDiceApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Q弹骰子";
@@ -351,6 +353,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 76FQ855UFL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = GummyDiceApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Q弹骰子";
