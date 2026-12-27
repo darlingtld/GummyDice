@@ -67,11 +67,11 @@ struct RollTrajectoryEngineTests {
             }
             lastWasSuspense = (plan.tier == .suspenseTease)
 
-            // Verify every keyframe stays inside tight central sway zone and compact jump height
+            // Verify every keyframe stays inside tight central sway zone and reasonable overhead jump height
             for kf in plan.keyframes {
                 let sway = hypot(kf.position.x, kf.position.z)
-                #expect(sway <= engine.edgeLength * 0.42, "Horizontal sway must stay compact near center")
-                #expect(kf.position.y <= engine.edgeLength * 1.85, "Vertical jump must not zoom into overhead camera")
+                #expect(sway <= engine.edgeLength * 0.40, "Horizontal sway must stay compact near center")
+                #expect(kf.position.y <= engine.edgeLength * 2.25, "Vertical jump must stay well below overhead camera")
             }
 
             let out = engine.step(deltaTime: plan.duration + 0.1)
@@ -88,6 +88,7 @@ struct RollTrajectoryEngineTests {
         let engine = RollTrajectoryEngine()
         var rng = SeededGenerator(seed: 888)
         var durations: [Double] = []
+        var revolutions: [Double] = []
         var bounceCounts: Set<Int> = []
 
         for _ in 0..<30 {
@@ -97,12 +98,27 @@ struct RollTrajectoryEngineTests {
             }
             durations.append(plan.duration)
             bounceCounts.insert(plan.events.filter { $0.kind == .bounce }.count)
+
+            // Sum exact 3D angular rotation across all keyframes (in full 360° revolutions)
+            var totalRad: Double = 0
+            for i in 1..<plan.keyframes.count {
+                let dq = plan.keyframes[i].orientation * plan.keyframes[i - 1].orientation.inverse
+                let wClamped = min(max(Double(abs(dq.real)), 0.0), 1.0)
+                totalRad += 2.0 * acos(wClamped)
+            }
+            revolutions.append(totalRad / (2.0 * .pi))
+
             _ = engine.step(deltaTime: plan.duration + 0.05)
         }
 
         let minDur = durations.min() ?? 0
         let maxDur = durations.max() ?? 0
-        print("Roll duration range across 30 rolls: \(String(format: "%.2f", minDur))s ... \(String(format: "%.2f", maxDur))s, distinct bounce counts: \(bounceCounts.sorted())")
+        let minRev = revolutions.min() ?? 0
+        let maxRev = revolutions.max() ?? 0
+        let avgRev = revolutions.reduce(0, +) / Double(max(1, revolutions.count))
+        print(String(format: "30 rolls -> dur: %.2fs...%.2fs | revolutions: %.1f...%.1f (avg %.1f turns) | bounces: %@", minDur, maxDur, minRev, maxRev, avgRev, "\(bounceCounts.sorted())"))
+        #expect(minRev >= 2.0, "Even the shortest roll must visibly tumble at least 2 full 360° revolutions (8+ faces)")
+        #expect(avgRev >= 4.0, "Average roll should tumble vigorously through 4+ full revolutions")
         #expect(maxDur - minDur >= 0.85, "Roll durations should vary noticeably across throws")
         #expect(bounceCounts.count >= 3, "Bounce counts should vary across physical throw styles")
     }

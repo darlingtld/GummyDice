@@ -26,6 +26,7 @@ public struct SimulatedRollResult: Sendable {
     public let keyframes: [PhysicsKeyframe]
     public let impacts: [PhysicsImpact]
     public let duration: Double
+    public let totalRevolutions: Float
     public let restingFace: Int
     public let finalPosition: SIMD3<Float>
     public let finalOrientation: simd_quatf
@@ -148,21 +149,24 @@ public enum RigidBodyDiceSimulator {
         let maxSteps = Int(params.maxDuration / Double(dt))
         var settledCounter = 0
         var currentTime: Double = 0
+        var integratedRadians: Float = 0
 
         for stepIdx in 1...maxSteps {
             currentTime = Double(stepIdx) * Double(dt)
 
-            // 1. Gravity + gentle saucer centering while moving (never slides artificially once nearly at rest)
+            // 1. Gravity + smooth glazed-saucer centering (keeps vigorous tumbling centered in the dish!)
             v.y -= gravity * dt
-            if hypot(v.x, v.z) > 0.035 || p.y > edgeLength * 0.58 {
-                v.x += (-params.saucerSlope * p.x - 2.0 * v.x) * dt
-                v.z += (-params.saucerSlope * p.z - 2.0 * v.z) * dt
+            if hypot(v.x, v.z) > 0.025 || simd_length(w) > 2.5 || p.y > edgeLength * 0.56 {
+                v.x += (-params.saucerSlope * p.x - 4.2 * v.x) * dt
+                v.z += (-params.saucerSlope * p.z - 4.2 * v.z) * dt
             }
             p += v * dt
 
             let wSpeed = simd_length(w)
             if wSpeed > 1e-5 {
-                let dq = simd_quatf(angle: wSpeed * dt, axis: w / wSpeed)
+                let stepAngle = wSpeed * dt
+                integratedRadians += stepAngle
+                let dq = simd_quatf(angle: stepAngle, axis: w / wSpeed)
                 q = simd_normalize(dq * q)
             }
 
@@ -218,7 +222,7 @@ public enum RigidBodyDiceSimulator {
                         let bias: Float = min(0.16, (0.20 / dt) * max(0, maxPen - 0.00015))
                         let jn = max(0, (-(1.0 + eEff) * vn + bias) / kn)
                         if jn > 0 {
-                            v.y += jn * invMass
+                            v.y = min(v.y + jn * invMass, 0.90) // Prevent spinning corner-vault from launching into overhead camera
                             w += invInertia * SIMD3<Float>(arm.z * jn, 0, -arm.x * jn)
                             let st = hypot(vc.x, vc.z)
                             if st > 1e-5 {
@@ -283,8 +287,8 @@ public enum RigidBodyDiceSimulator {
                 if v.y < 0 { v.y = 0 }
                 // Vector from center of mass to lowest point(s) of core box (vanishes when flat on a face!)
                 func softSign(_ y: Float) -> Float {
-                    // Smooth deadband within 0.4mm so flat faces have strictly zero residual torque
-                    let s = y / 0.0004
+                    // Smooth deadband within 2.5mm (~9° tilt) so flat-settling faces stop cleanly without micro-buzzing
+                    let s = y / 0.0025
                     return min(max(s, -1.0), 1.0)
                 }
                 let supportArm = -softSign(rx.y) * rx - softSign(ry.y) * ry - softSign(rz.y) * rz
@@ -292,10 +296,10 @@ public enum RigidBodyDiceSimulator {
                 let tipTorque = simd_cross(supportArm, SIMD3<Float>(0, gravity, 0))
                 w += (invInertia * tipTorque) * dt
 
-                // Inelastic face-slap loss when flat face clacks onto tabletop (<15° tilt, low yaw spin)
+                // Inelastic face-slap loss ONLY during final low-energy settling rock (never brakes fast mid-roll tumbling!)
                 let currentAlign = max(abs(rot.columns.0.y), max(abs(rot.columns.1.y), abs(rot.columns.2.y)))
-                if currentAlign > 0.965 && abs(w.y) < 12.0 {
-                    let slapDamp = exp(-14.0 * dt)
+                if currentAlign > 0.972 && simd_length(w) < 4.5 {
+                    let slapDamp = exp(-16.0 * dt)
                     w.x *= slapDamp
                     w.z *= slapDamp
                 }
@@ -321,11 +325,14 @@ public enum RigidBodyDiceSimulator {
                 }
             }
 
-            // 5. Realistic air & tabletop rolling resistance (separate yaw drag preserves top-spin gyro throws!)
-            let linDrag: Float = touchingTable ? (params.rollingDrag * 0.85) : 0.15
-            let tumbleDrag: Float = touchingTable ? params.rollingDrag : 0.14
-            let ySpinDrag: Float = touchingTable ? params.yawDrag : 0.10
-            v *= exp(-linDrag * dt)
+            // 5. Decoupled linear vs angular drag: high horizontal linear damping keeps the die in place,
+            // while low angular drag lets it tumble briskly through many full 360° revolutions!
+            let linDrag: Float = touchingTable ? 4.8 : 0.35
+            let tumbleDrag: Float = touchingTable ? params.rollingDrag : 0.08
+            let ySpinDrag: Float = touchingTable ? params.yawDrag : 0.06
+            v.x *= exp(-linDrag * dt)
+            v.z *= exp(-linDrag * dt)
+            v.y *= exp(-0.12 * dt)
             w.x *= exp(-tumbleDrag * dt)
             w.z *= exp(-tumbleDrag * dt)
             w.y *= exp(-ySpinDrag * dt)
@@ -354,9 +361,9 @@ public enum RigidBodyDiceSimulator {
                 v.z *= 0.72
                 w *= 0.76
             }
-            if touchingTable && linSpeed < 0.020 && angSpeed < 0.35 && faceCheck.alignment > 0.9975 {
+            if touchingTable && linSpeed < 0.030 && angSpeed < 0.65 && faceCheck.alignment > 0.996 {
                 settledCounter += 1
-                if settledCounter >= 5 {
+                if settledCounter >= 4 {
                     break
                 }
             } else {
@@ -383,6 +390,7 @@ public enum RigidBodyDiceSimulator {
             keyframes: keyframes,
             impacts: impacts,
             duration: finalTime,
+            totalRevolutions: integratedRadians / (2.0 * .pi),
             restingFace: landed.face,
             finalPosition: finalPos,
             finalOrientation: flatTarget
