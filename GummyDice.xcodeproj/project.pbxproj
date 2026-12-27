@@ -1,0 +1,407 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1EFB7F114B44B0458F1031F5 /* ShakeDetectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93960E2D824796B53D11200A /* ShakeDetectorView.swift */; };
+		37CA69ED64C6C7A144264A4A /* GummyDiceSceneController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E405E9D3DB6165BF21B74223 /* GummyDiceSceneController.swift */; };
+		442526220D90A263D2A79DCC /* JellyAudioSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFB504F5690015C49A7E2410 /* JellyAudioSynthesizer.swift */; };
+		701301D402C67DAA458F3F9E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70C98D42235600E382F19CD /* ContentView.swift */; };
+		74B23D60E4F93B732486A0CA /* GummyDiceRealityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F539695EE507D5F21F0B2566 /* GummyDiceRealityView.swift */; };
+		87A9948BF635B7435D92FDEB /* KawaiiFaceTextureFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA7545577AFA5587C81EF59 /* KawaiiFaceTextureFactory.swift */; };
+		8E401D32E6F2BB26392DF961 /* GummyDiceEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 32265F9626FE155E7E2EE954 /* GummyDiceEngine */; };
+		9C626ADCF0BA930EE3567B3E /* GummyDiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32589F55DD79989628F471F /* GummyDiceApp.swift */; };
+		9FC3A683D1EA542ADDF2C7E4 /* GummyHapticsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9FEFBD30656D1A0F31CFA20 /* GummyHapticsController.swift */; };
+		D25ED47E6543C2125DA90A63 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5168051D945A6A22BB46690F /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0EA7545577AFA5587C81EF59 /* KawaiiFaceTextureFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KawaiiFaceTextureFactory.swift; sourceTree = "<group>"; };
+		5168051D945A6A22BB46690F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		87D00613A66F2404B1091C1E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		93960E2D824796B53D11200A /* ShakeDetectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetectorView.swift; sourceTree = "<group>"; };
+		AB6F445FFDD38B1F8F9B2B5A /* GummyDiceEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GummyDiceEngine; path = Packages/GummyDiceEngine; sourceTree = SOURCE_ROOT; };
+		AE49A5FF99F7B3D628CB1004 /* GummyDice.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GummyDice.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AFB504F5690015C49A7E2410 /* JellyAudioSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAudioSynthesizer.swift; sourceTree = "<group>"; };
+		C70C98D42235600E382F19CD /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		D32589F55DD79989628F471F /* GummyDiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GummyDiceApp.swift; sourceTree = "<group>"; };
+		E405E9D3DB6165BF21B74223 /* GummyDiceSceneController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GummyDiceSceneController.swift; sourceTree = "<group>"; };
+		E9FEFBD30656D1A0F31CFA20 /* GummyHapticsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GummyHapticsController.swift; sourceTree = "<group>"; };
+		F539695EE507D5F21F0B2566 /* GummyDiceRealityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GummyDiceRealityView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EDB9E53464CDA2D46675911D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8E401D32E6F2BB26392DF961 /* GummyDiceEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4D57330CD4E4CC9093C00ED8 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AE49A5FF99F7B3D628CB1004 /* GummyDice.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		6899FF6E7E8EFBF9CCC8AE0A /* GummyDiceApp */ = {
+			isa = PBXGroup;
+			children = (
+				5168051D945A6A22BB46690F /* Assets.xcassets */,
+				D32589F55DD79989628F471F /* GummyDiceApp.swift */,
+				87D00613A66F2404B1091C1E /* Info.plist */,
+				F11E783E8D545FC9C37AB0CE /* Feedback */,
+				99B1F74F2B593ED81F000595 /* Scene */,
+				7F4FB5650798606ABE6B5730 /* UI */,
+			);
+			path = GummyDiceApp;
+			sourceTree = "<group>";
+		};
+		707FA1CBEA3258CC18961DC2 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				AB6F445FFDD38B1F8F9B2B5A /* GummyDiceEngine */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		7F4FB5650798606ABE6B5730 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				C70C98D42235600E382F19CD /* ContentView.swift */,
+				93960E2D824796B53D11200A /* ShakeDetectorView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		99B1F74F2B593ED81F000595 /* Scene */ = {
+			isa = PBXGroup;
+			children = (
+				F539695EE507D5F21F0B2566 /* GummyDiceRealityView.swift */,
+				E405E9D3DB6165BF21B74223 /* GummyDiceSceneController.swift */,
+				0EA7545577AFA5587C81EF59 /* KawaiiFaceTextureFactory.swift */,
+			);
+			path = Scene;
+			sourceTree = "<group>";
+		};
+		D1181A8B5F71246E14DD7C60 = {
+			isa = PBXGroup;
+			children = (
+				6899FF6E7E8EFBF9CCC8AE0A /* GummyDiceApp */,
+				707FA1CBEA3258CC18961DC2 /* Packages */,
+				4D57330CD4E4CC9093C00ED8 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F11E783E8D545FC9C37AB0CE /* Feedback */ = {
+			isa = PBXGroup;
+			children = (
+				E9FEFBD30656D1A0F31CFA20 /* GummyHapticsController.swift */,
+				AFB504F5690015C49A7E2410 /* JellyAudioSynthesizer.swift */,
+			);
+			path = Feedback;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		538BA39F09CC8ECAB733CCA8 /* GummyDice */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 85FAF67FFBC41B65523A7A55 /* Build configuration list for PBXNativeTarget "GummyDice" */;
+			buildPhases = (
+				7E46CF07DDC4F5020BB12647 /* Sources */,
+				85432D9E231700CE3EFF9C27 /* Resources */,
+				EDB9E53464CDA2D46675911D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GummyDice;
+			packageProductDependencies = (
+				32265F9626FE155E7E2EE954 /* GummyDiceEngine */,
+			);
+			productName = GummyDice;
+			productReference = AE49A5FF99F7B3D628CB1004 /* GummyDice.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		226B06E975C21D32609E2BF6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					538BA39F09CC8ECAB733CCA8 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 145DE3A8DEC81F0F3D6B02C8 /* Build configuration list for PBXProject "GummyDice" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = D1181A8B5F71246E14DD7C60;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C4C4C57FF3472227C4117927 /* XCLocalSwiftPackageReference "Packages/GummyDiceEngine" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4D57330CD4E4CC9093C00ED8 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				538BA39F09CC8ECAB733CCA8 /* GummyDice */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		85432D9E231700CE3EFF9C27 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D25ED47E6543C2125DA90A63 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7E46CF07DDC4F5020BB12647 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				701301D402C67DAA458F3F9E /* ContentView.swift in Sources */,
+				9C626ADCF0BA930EE3567B3E /* GummyDiceApp.swift in Sources */,
+				74B23D60E4F93B732486A0CA /* GummyDiceRealityView.swift in Sources */,
+				37CA69ED64C6C7A144264A4A /* GummyDiceSceneController.swift in Sources */,
+				9FC3A683D1EA542ADDF2C7E4 /* GummyHapticsController.swift in Sources */,
+				442526220D90A263D2A79DCC /* JellyAudioSynthesizer.swift in Sources */,
+				87A9948BF635B7435D92FDEB /* KawaiiFaceTextureFactory.swift in Sources */,
+				1EFB7F114B44B0458F1031F5 /* ShakeDetectorView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1C5928F4545337F8785FF060 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		4248B671AD9BF416CB7B9890 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = GummyDiceApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Q弹骰子";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.lingdatang.gummydice;
+				PRODUCT_NAME = GummyDice;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		B99EB6B0BA09E701F347F95E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		FE5159FB2A4DE80D8E1CBD91 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = GummyDiceApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Q弹骰子";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.lingdatang.gummydice;
+				PRODUCT_NAME = GummyDice;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		145DE3A8DEC81F0F3D6B02C8 /* Build configuration list for PBXProject "GummyDice" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B99EB6B0BA09E701F347F95E /* Debug */,
+				1C5928F4545337F8785FF060 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		85FAF67FFBC41B65523A7A55 /* Build configuration list for PBXNativeTarget "GummyDice" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FE5159FB2A4DE80D8E1CBD91 /* Debug */,
+				4248B671AD9BF416CB7B9890 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		C4C4C57FF3472227C4117927 /* XCLocalSwiftPackageReference "Packages/GummyDiceEngine" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/GummyDiceEngine;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		32265F9626FE155E7E2EE954 /* GummyDiceEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = GummyDiceEngine;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 226B06E975C21D32609E2BF6 /* Project object */;
+}

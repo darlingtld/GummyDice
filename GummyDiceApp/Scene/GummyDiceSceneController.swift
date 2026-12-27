@@ -1,0 +1,468 @@
+import Combine
+import GummyDiceEngine
+import Observation
+import RealityKit
+import SwiftUI
+import UIKit
+
+/// 4-level tabletop-grounded Entity rig preventing clipping during volume-preserving squash-and-stretch.
+@MainActor
+final class GummyDiceEntityRig {
+    let rootXZ = Entity()
+    let squashPivot = Entity() // Anchored at y = 0 (tabletop contact)
+    let liftNode = Entity()    // Y = y_support(q) + extraLift
+    let rotNode = Entity()     // 3D orientation
+
+    let shellEntity: ModelEntity
+    let coreEntity: ModelEntity
+    var faceEntities: [Int: ModelEntity] = [:]
+
+    let edgeLength: Float
+    let cornerRadius: Float
+
+    init(edgeLength: Float = 0.06, cornerRadius: Float = 0.015, theme: DiceFlavorTheme, isDarkMode: Bool) {
+        self.edgeLength = edgeLength
+        self.cornerRadius = cornerRadius
+
+        let shellMesh = MeshResource.generateBox(size: edgeLength, cornerRadius: cornerRadius)
+        let coreMesh = MeshResource.generateBox(size: edgeLength * 0.60, cornerRadius: cornerRadius * 0.60)
+
+        self.shellEntity = ModelEntity(mesh: shellMesh)
+        self.shellEntity.name = "GummyDiceShell"
+        self.shellEntity.components.set(GroundingShadowComponent(castsShadow: true))
+        self.shellEntity.components.set(InputTargetComponent())
+        self.shellEntity.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(repeating: edgeLength * 1.15))]))
+
+        self.coreEntity = ModelEntity(mesh: coreMesh)
+        self.coreEntity.name = "GummyDiceCore"
+
+        rootXZ.addChild(squashPivot)
+        squashPivot.addChild(liftNode)
+        liftNode.addChild(rotNode)
+        rotNode.addChild(coreEntity)
+        rotNode.addChild(shellEntity)
+
+        buildFaceOverlays()
+        applyTheme(theme, isDarkMode: isDarkMode)
+    }
+
+    private func buildFaceOverlays() {
+        // Right-handed basis where u × v == n, matching RoundedCubeMath (+Y=1, -Y=6, +X=2, -X=5, +Z=3, -Z=4)
+        let bases: [(face: Int, n: SIMD3<Float>, u: SIMD3<Float>, v: SIMD3<Float>)] = [
+            (1, [0, 1, 0], [1, 0, 0], [0, 0, -1]),
+            (6, [0, -1, 0], [1, 0, 0], [0, 0, 1]),
+            (2, [1, 0, 0], [0, 0, -1], [0, 1, 0]),
+            (5, [-1, 0, 0], [0, 0, 1], [0, 1, 0]),
+            (3, [0, 0, 1], [1, 0, 0], [0, 1, 0]),
+            (4, [0, 0, -1], [-1, 0, 0], [0, 1, 0]),
+        ]
+        let planeSize = edgeLength * 0.76
+        let half = edgeLength * 0.5
+        let planeMesh = MeshResource.generatePlane(width: planeSize, height: planeSize)
+
+        for b in bases {
+            let entity = ModelEntity(mesh: planeMesh)
+            let basis = simd_float3x3(columns: (b.u, b.v, b.n))
+            entity.orientation = simd_quatf(basis)
+            entity.position = b.n * (half + 0.00045)
+            rotNode.addChild(entity)
+            faceEntities[b.face] = entity
+        }
+    }
+
+    func applyTheme(_ theme: DiceFlavorTheme, isDarkMode: Bool, coreBoost: Float = 0) {
+        // Juicy luminous translucent gummy outer shell (bright candy glow, zero gray cast)
+        var shellMat = PhysicallyBasedMaterial()
+        shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
+        shellMat.roughness = .init(floatLiteral: 0.06)
+        shellMat.metallic = .init(floatLiteral: 0.0)
+        shellMat.clearcoat = .init(floatLiteral: 1.0)
+        shellMat.clearcoatRoughness = .init(floatLiteral: 0.04)
+        shellMat.sheen = .init(tint: .white)
+        shellMat.blending = .transparent(opacity: .init(floatLiteral: isDarkMode ? 0.56 : 0.62))
+        shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
+        shellMat.emissiveIntensity = (isDarkMode ? 0.42 : 0.52) + coreBoost * 0.35
+        shellEntity.model?.materials = [shellMat]
+
+        // Glowing candy inner sugar core (gives signature translucent gummy depth!)
+        var coreMat = PhysicallyBasedMaterial()
+        coreMat.baseColor = .init(tint: theme.innerCoreColor.uiColor)
+        coreMat.roughness = .init(floatLiteral: 0.28)
+        coreMat.emissiveColor = .init(color: theme.innerCoreColor.uiColor)
+        coreMat.emissiveIntensity = (isDarkMode ? 1.35 : 0.72) + coreBoost * 1.1
+        coreEntity.model?.materials = [coreMat]
+
+        // Kawaii Face Pips textures
+        for face in 1...6 {
+            guard let faceEntity = faceEntities[face] else { continue }
+            if let tex = try? KawaiiFaceTextureFactory.makeTexture(face: face, theme: theme) {
+                var mat = UnlitMaterial()
+                mat.color = .init(tint: .white, texture: .init(tex))
+                mat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+                mat.opacityThreshold = 0.02
+                faceEntity.model?.materials = [mat]
+            }
+        }
+    }
+
+    func applyPose(_ pose: DicePose) {
+        rootXZ.position = SIMD3<Float>(pose.positionXZ.x, 0, pose.positionXZ.y)
+        squashPivot.scale = pose.scale
+        liftNode.position = SIMD3<Float>(0, pose.elevationY, 0)
+        rotNode.orientation = pose.orientation
+    }
+}
+
+/// Lightweight 3D burst particle for 6-point confetti/stars, 1-point droplets, and everyday sugar sparkles.
+@MainActor
+private struct GummyParticle {
+    let entity: ModelEntity
+    var velocity: SIMD3<Float>
+    var angularVelocity: SIMD3<Float>
+    var age: Float = 0
+    let lifetime: Float
+    let gravity: Float
+}
+
+/// Main Observable scene & interaction controller uniting RollTrajectoryEngine, RealityKit 3D rig, Audio, and Haptics.
+@MainActor
+@Observable
+final class GummyDiceSceneController {
+    let engine = RollTrajectoryEngine(edgeLength: 0.06, cornerRadius: 0.015, initialFace: 6)
+
+    // Observable UI state
+    var hasEverRolled: Bool = false
+    var activeStreakBadge: Int? = nil
+    var isRolling: Bool = false
+
+    // Runtime preferences synced from SwiftUI @AppStorage
+    var currentTheme: DiceFlavorTheme = .strawberry
+    var isDarkMode: Bool = false
+    var soundEnabled: Bool = true
+    var hapticsEnabled: Bool = true
+    var reduceMotion: Bool = false
+
+    // RealityKit scene nodes
+    let sceneRoot = Entity()
+    private(set) var dieRig: GummyDiceEntityRig?
+    private var dishEntity: ModelEntity?
+    private var dishRimEntity: ModelEntity?
+    private var rippleRingEntity: ModelEntity?
+    private var particleRoot = Entity()
+    private var particles: [GummyParticle] = []
+
+    // Ripple & core-flash animation timers
+    private var rippleAge: Float = -1
+    private var coreFlashAge: Float = -1
+
+    // Feedback controllers
+    private let audio = JellyAudioSynthesizer()
+    private let haptics = GummyHapticsController()
+    private var streakBadgeTask: Task<Void, Never>?
+    private var isSceneBuilt = false
+
+    func buildSceneIfNeeded(theme: DiceFlavorTheme, isDarkMode: Bool) {
+        self.currentTheme = theme
+        self.isDarkMode = isDarkMode
+        guard !isSceneBuilt else {
+            updateAppearance(theme: theme, isDarkMode: isDarkMode)
+            return
+        }
+        isSceneBuilt = true
+
+        // 1. 70° Overhead PerspectiveCamera (Elevation 70°, Azimuth 8°, crisp top-face + full frosted dish framing)
+        let camera = PerspectiveCamera()
+        camera.camera.fieldOfViewInDegrees = 34
+        let distance: Float = 0.375
+        let elevRad: Float = 70.0 * .pi / 180.0
+        let azimRad: Float = 8.0 * .pi / 180.0
+        let polar = (.pi / 2) - elevRad
+        let target = SIMD3<Float>(0, 0.014, 0)
+        let camPos = SIMD3<Float>(
+            target.x + distance * sin(polar) * sin(azimRad),
+            target.y + distance * cos(polar),
+            target.z + distance * sin(polar) * cos(azimRad)
+        )
+        camera.look(at: target, from: camPos, relativeTo: nil)
+        sceneRoot.addChild(camera)
+
+        // 2. Bright soft pastel studio 3-point lighting for glossy gummy highlights + grounding shadows
+        let keyLight = DirectionalLight()
+        keyLight.light.color = .white
+        keyLight.light.intensity = 2200
+        keyLight.shadow = DirectionalLightComponent.Shadow(maximumDistance: 1.0, depthBias: 0.001)
+        keyLight.look(at: .zero, from: SIMD3<Float>(0.16, 0.36, 0.18), relativeTo: nil)
+        sceneRoot.addChild(keyLight)
+
+        let rimLight = DirectionalLight()
+        rimLight.light.color = UIColor(red: 1.0, green: 0.92, blue: 0.98, alpha: 1.0)
+        rimLight.light.intensity = 1200
+        rimLight.look(at: .zero, from: SIMD3<Float>(-0.22, 0.20, -0.18), relativeTo: nil)
+        sceneRoot.addChild(rimLight)
+
+        let topFill = PointLight()
+        topFill.light.color = .white
+        topFill.light.intensity = 900
+        topFill.light.attenuationRadius = 2.0
+        topFill.position = SIMD3<Float>(0.02, 0.28, 0.10)
+        sceneRoot.addChild(topFill)
+
+        // 3. Frosted Stage Dish (radius = 1.48 × edgeLength = 0.089m, full circle framed cleanly in portrait)
+        let dishRadius = engine.edgeLength * 1.48
+        let dish = ModelEntity(mesh: .generateCylinder(height: 0.007, radius: dishRadius))
+        dish.position = SIMD3<Float>(0, -0.0035, 0)
+        dish.components.set(InputTargetComponent())
+        dish.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(dishRadius * 2, 0.01, dishRadius * 2))]))
+        sceneRoot.addChild(dish)
+        self.dishEntity = dish
+
+        // Subtle luminous edge ring around the frosted dish
+        let rim = ModelEntity(mesh: .generateCylinder(height: 0.005, radius: dishRadius * 1.028))
+        rim.position = SIMD3<Float>(0, -0.0048, 0)
+        sceneRoot.addChild(rim)
+        self.dishRimEntity = rim
+
+        // Rainbow ripple disc for 3+ streak celebrations (hidden until triggered)
+        let ripple = ModelEntity(mesh: .generatePlane(width: dishRadius * 2.0, depth: dishRadius * 2.0, cornerRadius: dishRadius))
+        ripple.position = SIMD3<Float>(0, 0.0006, 0)
+        ripple.isEnabled = false
+        sceneRoot.addChild(ripple)
+        self.rippleRingEntity = ripple
+
+        // 4. Cute Gummy Die Rig
+        let rig = GummyDiceEntityRig(edgeLength: engine.edgeLength, cornerRadius: engine.cornerRadius, theme: theme, isDarkMode: isDarkMode)
+        rig.applyPose(engine.currentPose)
+        sceneRoot.addChild(rig.rootXZ)
+        self.dieRig = rig
+
+        // 5. Particle container
+        sceneRoot.addChild(particleRoot)
+
+        updateAppearance(theme: theme, isDarkMode: isDarkMode)
+        audio.prepareIfNeeded()
+        haptics.prepare()
+    }
+
+    func updateAppearance(theme: DiceFlavorTheme, isDarkMode: Bool) {
+        self.currentTheme = theme
+        self.isDarkMode = isDarkMode
+        dieRig?.applyTheme(theme, isDarkMode: isDarkMode, coreBoost: 0)
+
+        var dishMat = PhysicallyBasedMaterial()
+        let dishTint = isDarkMode ? theme.darkDishColor.uiColor : theme.lightDishColor.uiColor
+        dishMat.baseColor = .init(tint: dishTint)
+        dishMat.roughness = .init(floatLiteral: isDarkMode ? 0.40 : 0.38)
+        dishMat.clearcoat = .init(floatLiteral: 0.35)
+        dishMat.emissiveColor = .init(color: dishTint)
+        dishMat.emissiveIntensity = isDarkMode ? 0.18 : 0.05
+        dishEntity?.model?.materials = [dishMat]
+
+        var rimMat = PhysicallyBasedMaterial()
+        let rimColor = isDarkMode ? theme.innerCoreColor.uiColor : theme.shellColor.uiColor
+        rimMat.baseColor = .init(tint: rimColor)
+        rimMat.roughness = .init(floatLiteral: 0.25)
+        rimMat.emissiveColor = .init(color: rimColor)
+        rimMat.emissiveIntensity = isDarkMode ? 0.50 : 0.28
+        dishRimEntity?.model?.materials = [rimMat]
+    }
+
+    func triggerRoll() {
+        let result = engine.requestRoll(reduceMotion: reduceMotion)
+        switch result {
+        case .ignoredMistapGuard:
+            return
+        case .started(let plan, let interrupted):
+            hasEverRolled = true
+            isRolling = true
+            if interrupted {
+                haptics.stopAll()
+            }
+            if hapticsEnabled {
+                haptics.schedule(events: plan.events)
+            }
+        }
+    }
+
+    func handleForeground() {
+        haptics.restartAfterForeground()
+        audio.prepareIfNeeded()
+    }
+
+    func stepFrame(deltaTime rawDt: TimeInterval) {
+        let dt = min(max(rawDt, 0), 0.05)
+        let out = engine.step(deltaTime: dt, reduceMotion: reduceMotion)
+        dieRig?.applyPose(out.pose)
+
+        // Fire millisecond-accurate sound effects for any newly crossed events
+        if soundEnabled {
+            for ev in out.firedEvents {
+                audio.play(event: ev, streakCount: max(1, engine.streakCount))
+            }
+        }
+
+        // Trigger visual easter eggs when roll settles
+        if let settled = out.settledOutcome {
+            isRolling = false
+            handleSettledOutcome(settled)
+        }
+
+        updateParticles(dt: Float(dt))
+        updateEffects(dt: Float(dt))
+    }
+
+    private func handleSettledOutcome(_ outcome: SettledOutcome) {
+        let isDoubleStreak = outcome.streakCount == 2
+        let isTriplePlus = outcome.streakCount >= 3
+
+        spawnOutcomeParticles(mood: outcome.mood, multiplier: isDoubleStreak || isTriplePlus ? 1.5 : 1.0)
+
+        if isDoubleStreak || isTriplePlus {
+            coreFlashAge = 0
+            showStreakBadge(outcome.streakCount)
+        }
+        if isTriplePlus {
+            rippleAge = 0
+            rippleRingEntity?.isEnabled = true
+        }
+    }
+
+    private func showStreakBadge(_ count: Int) {
+        streakBadgeTask?.cancel()
+        activeStreakBadge = count
+        streakBadgeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.25))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.3)) {
+                self?.activeStreakBadge = nil
+            }
+        }
+    }
+
+    private func spawnOutcomeParticles(mood: OutcomeMoodTier, multiplier: Float) {
+        clearParticles()
+
+        if mood == .poutyOne {
+            // 1-point pouty cute blue water droplets gently drifting upward
+            let dropCount = multiplier > 1.2 ? 3 : 2
+            let mesh = MeshResource.generateSphere(radius: 0.0042)
+            var mat = PhysicallyBasedMaterial()
+            mat.baseColor = .init(tint: UIColor(red: 0.56, green: 0.85, blue: 1.0, alpha: 1.0))
+            mat.clearcoat = .init(floatLiteral: 1.0)
+            mat.blending = .transparent(opacity: .init(floatLiteral: 0.85))
+
+            for i in 0..<dropCount {
+                let entity = ModelEntity(mesh: mesh, materials: [mat])
+                let xOff = (Float(i) - Float(dropCount - 1) * 0.5) * 0.022
+                entity.position = SIMD3<Float>(xOff, engine.edgeLength * 0.92, -0.008)
+                particleRoot.addChild(entity)
+                particles.append(GummyParticle(
+                    entity: entity,
+                    velocity: SIMD3<Float>(xOff * 0.6, 0.065, -0.012),
+                    angularVelocity: .zero,
+                    lifetime: 0.85,
+                    gravity: 0.04
+                ))
+            }
+            return
+        }
+
+        let baseCount = (mood == .luckySix) ? 18 : 9
+        let count = Int(round(Float(baseCount) * multiplier))
+        let sphereMesh = MeshResource.generateSphere(radius: mood == .luckySix ? 0.0046 : 0.0034)
+        let starMesh = MeshResource.generateBox(size: 0.0062, cornerRadius: 0.0018)
+
+        let palette: [UIColor] = mood == .luckySix
+            ? [
+                currentTheme.pipAccentColor.uiColor,
+                UIColor(red: 1.0, green: 0.78, blue: 0.12, alpha: 1.0),
+                currentTheme.shellColor.uiColor,
+                UIColor(red: 0.54, green: 0.92, blue: 0.74, alpha: 1.0),
+                .white,
+            ]
+            : [currentTheme.shellColor.uiColor, currentTheme.innerCoreColor.uiColor, .white]
+
+        for i in 0..<count {
+            let useStar = mood == .luckySix && i.isMultiple(of: 2)
+            var mat = PhysicallyBasedMaterial()
+            mat.baseColor = .init(tint: palette[i % palette.count])
+            mat.roughness = .init(floatLiteral: 0.15)
+            mat.emissiveColor = .init(color: palette[i % palette.count])
+            mat.emissiveIntensity = mood == .luckySix ? 0.45 : 0.20
+
+            let entity = ModelEntity(mesh: useStar ? starMesh : sphereMesh, materials: [mat])
+            let angle = (Float(i) / Float(count)) * (.pi * 2) + Float.random(in: -0.25...0.25)
+            let speed = Float.random(in: 0.07...0.15) * (mood == .luckySix ? 1.25 : 0.85)
+            entity.position = SIMD3<Float>(0, engine.edgeLength * 0.65, 0)
+            particleRoot.addChild(entity)
+
+            particles.append(GummyParticle(
+                entity: entity,
+                velocity: SIMD3<Float>(cos(angle) * speed, Float.random(in: 0.11...0.21), sin(angle) * speed),
+                angularVelocity: SIMD3<Float>(Float.random(in: -6...6), Float.random(in: -6...6), Float.random(in: -6...6)),
+                lifetime: Float.random(in: 0.60...0.92),
+                gravity: 0.42
+            ))
+        }
+    }
+
+    private func clearParticles() {
+        for p in particles {
+            p.entity.removeFromParent()
+        }
+        particles.removeAll(keepingCapacity: true)
+    }
+
+    private func updateParticles(dt: Float) {
+        var i = particles.count - 1
+        while i >= 0 {
+            particles[i].age += dt
+            if particles[i].age >= particles[i].lifetime {
+                particles[i].entity.removeFromParent()
+                particles.remove(at: i)
+            } else {
+                particles[i].velocity.y -= particles[i].gravity * dt
+                particles[i].entity.position += particles[i].velocity * dt
+                let rotDelta = simd_quatf(angle: simd_length(particles[i].angularVelocity) * dt, axis: simd_length(particles[i].angularVelocity) > 0.001 ? simd_normalize(particles[i].angularVelocity) : [0, 1, 0])
+                particles[i].entity.orientation = rotDelta * particles[i].entity.orientation
+                let progress = particles[i].age / particles[i].lifetime
+                let s = max(0.01, 1.0 - progress * 0.9)
+                particles[i].entity.scale = SIMD3<Float>(repeating: s)
+            }
+            i -= 1
+        }
+    }
+
+    private func updateEffects(dt: Float) {
+        // Warm inner core flash on ×2 / ×3+ streaks
+        if coreFlashAge >= 0 {
+            coreFlashAge += dt
+            let duration: Float = 0.65
+            if coreFlashAge >= duration {
+                coreFlashAge = -1
+                dieRig?.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: 0)
+            } else {
+                let boost = sin((coreFlashAge / duration) * .pi)
+                dieRig?.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: boost)
+            }
+        }
+
+        // Expanding pastel rainbow ripple across the Stage Dish on ×3+ streaks
+        if rippleAge >= 0, let ripple = rippleRingEntity {
+            rippleAge += dt
+            let duration: Float = 1.05
+            if rippleAge >= duration {
+                rippleAge = -1
+                ripple.isEnabled = false
+            } else {
+                let t = rippleAge / duration
+                let scale = 0.25 + t * 0.85
+                ripple.scale = SIMD3<Float>(scale, 1, scale)
+                let hue = CGFloat(t.truncatingRemainder(dividingBy: 1.0))
+                let color = UIColor(hue: hue, saturation: 0.68, brightness: 1.0, alpha: 1.0)
+                var mat = UnlitMaterial(color: color)
+                mat.blending = .transparent(opacity: .init(floatLiteral: (1.0 - t) * 0.55))
+                ripple.model?.materials = [mat]
+            }
+        }
+    }
+}
