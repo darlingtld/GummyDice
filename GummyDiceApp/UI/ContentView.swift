@@ -56,7 +56,7 @@ struct ContentView: View {
                 isDarkMode: isDarkMode
             )
             .ignoresSafeArea()
-            .accessibilityLabel("Q弹果冻骰子")
+            .accessibilityLabel("胖咪骰子")
             .accessibilityHint("轻点、滑甩、长按蓄力或摇一摇设备即可掷骰")
 
             // Minimalist floating chrome

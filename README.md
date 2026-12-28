@@ -1,4 +1,4 @@
-# GummyDice (Q弹骰子)
+# GummyDice (胖咪骰子)
 
 An iOS 18+ 3D tactile dice toy built with Swift 6, SwiftUI, RealityKit, Core Haptics, and procedural 48 kHz audio synthesis.
 
