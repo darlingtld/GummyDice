@@ -47,6 +47,24 @@ final class GummyHapticsController {
         prepare()
     }
 
+    /// Plays a single crisp haptic pulse during long-press charge, scaling intensity & sharpness with progress (Q6/Q10).
+    func playChargePulse(progress: Float) {
+        let p = min(max(progress, 0), 1)
+        let intensity = 0.22 + p * 0.62
+        let sharpness = 0.28 + p * 0.56
+        guard supportsHaptics else {
+            fallbackImpact.impactOccurred(intensity: CGFloat(intensity))
+            return
+        }
+        prepare()
+        guard let engine else { return }
+        let ev = transient(at: 0, intensity: intensity, sharpness: sharpness)
+        if let pattern = try? CHHapticPattern(events: [ev], parameters: []),
+           let player = try? engine.makePlayer(with: pattern) {
+            try? player.start(atTime: CHHapticTimeImmediate)
+        }
+    }
+
     func stopAll() {
         try? activePlayer?.stop(atTime: CHHapticTimeImmediate)
         activePlayer = nil
@@ -69,6 +87,12 @@ final class GummyHapticsController {
                 hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.launch))
             case .bounce:
                 hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.bounce))
+            case .rimHit:
+                hapticEvents.append(transient(at: ev.time, intensity: min(1.0, ev.intensity * 0.92), sharpness: max(0.18, p.bounce * 0.82)))
+            case .dieCollision:
+                hapticEvents.append(transient(at: ev.time, intensity: min(1.0, ev.intensity * 1.05), sharpness: min(1.0, p.bounce + 0.12)))
+            case .coinFlutter:
+                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity * 0.72, sharpness: min(1.0, p.teeter + 0.10)))
             case .teeterTick:
                 hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.teeter))
             case .flipCrest:

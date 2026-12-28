@@ -309,11 +309,27 @@ final class GummyDiceEntityRig {
         }
     }
 
-    func applyPose(_ pose: DicePose, materialKind: DiceMaterialKind = .gummy) {
-        rootXZ.position = SIMD3<Float>(pose.positionXZ.x + homeOffset.x, 0, pose.positionXZ.y + homeOffset.y)
-        squashPivot.scale = (materialKind == .gummy) ? pose.scale : SIMD3<Float>(repeating: 1)
+    func applyPose(
+        _ pose: DicePose,
+        materialKind: DiceMaterialKind = .gummy,
+        chargeJitterXZ: SIMD2<Float> = .zero,
+        chargeScaleY: Float = 1.0,
+        chargeTilt: simd_quatf = simd_quatf(angle: 0, axis: [0, 1, 0])
+    ) {
+        rootXZ.position = SIMD3<Float>(
+            pose.positionXZ.x + homeOffset.x + chargeJitterXZ.x,
+            0,
+            pose.positionXZ.y + homeOffset.y + chargeJitterXZ.y
+        )
+        let baseScale = (materialKind == .gummy) ? pose.scale : SIMD3<Float>(repeating: 1)
+        if abs(chargeScaleY - 1.0) > 1e-4 {
+            let sxz = 1.0 / sqrt(max(chargeScaleY, 0.6))
+            squashPivot.scale = SIMD3<Float>(baseScale.x * sxz, baseScale.y * chargeScaleY, baseScale.z * sxz)
+        } else {
+            squashPivot.scale = baseScale
+        }
         liftNode.position = SIMD3<Float>(0, pose.elevationY, 0)
-        rotNode.orientation = pose.orientation
+        rotNode.orientation = simd_normalize(chargeTilt * pose.orientation)
     }
 }
 
@@ -332,7 +348,8 @@ private struct GummyParticle {
 @MainActor
 @Observable
 final class GummyDiceSceneController {
-    let dishRadius: Float = 0.0888
+    let bowl = BowlGeometry.standard
+    var dishRadius: Float { bowl.outerRadius }
 
     // Observable UI state
     var hasEverRolled: Bool = false
@@ -341,11 +358,9 @@ final class GummyDiceSceneController {
     private(set) var dieKind: DieKind = .pips
     private(set) var decisionFaces: [String] = DecisionFacePreset.foodFaces
 
-    // One independent physics engine + entity rig per die
-    private var layout = MultiDiceLayout.layout(count: 1)
-    private var engines: [RollTrajectoryEngine] = []
+    // Shared-bowl multi-body physics session + per-die visual rigs (Q2/Q9)
+    private var session = MultiDicePhysicsSession(count: 1, kind: .pips, bowl: .standard)
     private var rigs: [GummyDiceEntityRig] = []
-    private var rollOutcomes: [SettledOutcome?] = []
     private let diceRoot = Entity()
 
     // Runtime preferences synced from SwiftUI @AppStorage
@@ -360,13 +375,30 @@ final class GummyDiceSceneController {
     private var cameraEntity: PerspectiveCamera?
     private var dishEntity: ModelEntity?
     private var dishRimEntity: ModelEntity?
+    private var rimArcEntity: ModelEntity?
     private var rippleRingEntity: ModelEntity?
     private var particleRoot = Entity()
     private var particles: [GummyParticle] = []
 
-    // Ripple & core-flash animation timers
+    // Camera math snapshot for 3D-to-2D single-die touch hit-testing & flick projection (Q6)
+    private var cameraPosition = SIMD3<Float>(0, 0.38, 0.14)
+    private let cameraTarget = SIMD3<Float>(0, 0.014, 0)
+    private let cameraAzimuthRad: Float = 8.0 * .pi / 180.0
+    private let cameraFovDegrees: Float = 34.0
+    private var viewportSize = CGSize(width: 400, height: 800)
+
+    // Effect animation timers
     private var rippleAge: Float = -1
     private var coreFlashAge: Float = -1
+    private var rimArcAge: Float = -1
+    private var rimArcIntensity: Float = 0
+
+    // Long-press charge state driven cleanly in stepFrame (Q6/Q10)
+    private var isTouchHolding: Bool = false
+    private var touchHoldElapsed: Float = 0
+    private var chargeTargetIndex: Int? = nil
+    private var chargePulseCooldown: Float = 0
+    private(set) var chargeProgress: Float = 0
 
     // Viewport aspect ratio (width / height) for aspect-safe camera framing across iPhone and iPad
     private var viewportAspect: Float = 0.5
@@ -418,24 +450,28 @@ final class GummyDiceSceneController {
         topFill.position = SIMD3<Float>(0.02, 0.28, 0.10)
         sceneRoot.addChild(topFill)
 
-        // 3. Frosted Stage Dish (0.089m radius, full circle framed cleanly in portrait)
-        let dishRadius = self.dishRadius
-        let dish = ModelEntity(mesh: .generateCylinder(height: 0.007, radius: dishRadius))
-        dish.position = SIMD3<Float>(0, -0.0035, 0)
-        dish.components.set(InputTargetComponent())
-        dish.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(dishRadius * 2, 0.01, dishRadius * 2))]))
+        // 3. 3D Shallow Beveled Tray/Bowl matching BowlGeometry.standard floor concavity & 1.25cm raised rim (Q7)
+        let dish = ModelEntity(mesh: Self.makeShallowBowlMesh(bowl: bowl))
+        dish.position = .zero
         sceneRoot.addChild(dish)
         self.dishEntity = dish
 
-        // Subtle luminous edge ring around the frosted dish
-        let rim = ModelEntity(mesh: .generateCylinder(height: 0.005, radius: dishRadius * 1.028))
-        rim.position = SIMD3<Float>(0, -0.0048, 0)
+        // Sleek luminous accent lip hugging the top bevel of the shallow bowl
+        let rim = ModelEntity(mesh: Self.makeRimAccentMesh(bowl: bowl))
+        rim.position = .zero
         sceneRoot.addChild(rim)
         self.dishRimEntity = rim
 
+        // Localized rim-hit light arc that flares at the exact impact azimuth when a die strikes the wall (Q7)
+        let rimArc = ModelEntity(mesh: Self.makeRimArcMesh(bowl: bowl))
+        rimArc.isEnabled = false
+        sceneRoot.addChild(rimArc)
+        self.rimArcEntity = rimArc
+
         // Rainbow ripple disc for 3+ streak celebrations (hidden until triggered)
-        let ripple = ModelEntity(mesh: .generatePlane(width: dishRadius * 2.0, depth: dishRadius * 2.0, cornerRadius: dishRadius))
-        ripple.position = SIMD3<Float>(0, 0.0006, 0)
+        let rippleDiameter = bowl.innerRimRadius * 1.92
+        let ripple = ModelEntity(mesh: .generatePlane(width: rippleDiameter, depth: rippleDiameter, cornerRadius: rippleDiameter * 0.5))
+        ripple.position = SIMD3<Float>(0, bowl.floorConcavity + 0.0008, 0)
         ripple.isEnabled = false
         sceneRoot.addChild(ripple)
         self.rippleRingEntity = ripple
@@ -481,6 +517,7 @@ final class GummyDiceSceneController {
 
     func setViewportSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
+        viewportSize = size
         let aspect = Float(size.width / size.height)
         guard abs(aspect - viewportAspect) > 0.001 else { return }
         viewportAspect = aspect
@@ -489,55 +526,298 @@ final class GummyDiceSceneController {
 
     private func updateCameraFraming() {
         guard let camera = cameraEntity else { return }
-        let baseDistance: Float = diceCount == 1 ? 0.375 : 0.425
+        // ~7% wider framing so the full 3D raised-rim shallow bowl fits cleanly on iPhone & iPad (Q7)
+        let baseDistance: Float = diceCount == 1 ? 0.402 : 0.452
         let distance = baseDistance * max(1.0, viewportAspect * 1.12)
         let elevRad: Float = 70.0 * .pi / 180.0
-        let azimRad: Float = 8.0 * .pi / 180.0
+        let azimRad = cameraAzimuthRad
         let polar = (.pi / 2) - elevRad
-        let target = SIMD3<Float>(0, 0.014, 0)
         let camPos = SIMD3<Float>(
-            target.x + distance * sin(polar) * sin(azimRad),
-            target.y + distance * cos(polar),
-            target.z + distance * sin(polar) * cos(azimRad)
+            cameraTarget.x + distance * sin(polar) * sin(azimRad),
+            cameraTarget.y + distance * cos(polar),
+            cameraTarget.z + distance * sin(polar) * cos(azimRad)
         )
-        camera.look(at: target, from: camPos, relativeTo: nil)
+        cameraPosition = camPos
+        camera.look(at: cameraTarget, from: camPos, relativeTo: nil)
     }
 
     private func rebuildDice() {
         updateCameraFraming()
+        cancelCharge()
         for rig in rigs {
             rig.rootXZ.removeFromParent()
         }
-        layout = MultiDiceLayout.layout(count: diceCount)
-        let initialFaces = dieKind == .coin
-            ? [1, 2, 1]
-            : [dieKind.faceCount, max(1, dieKind.faceCount / 2), max(1, dieKind.faceCount - 1)]
-        engines = layout.homeOffsets.indices.map { i in
-            RollTrajectoryEngine(
-                kind: dieKind,
-                edgeLength: layout.edgeLength,
-                cornerRadius: layout.cornerRadius,
-                dishRadius: dishRadius,
-                maxSwayFraction: layout.maxSwayFraction,
-                initialFace: initialFaces[i]
-            )
-        }
-        rigs = zip(engines, layout.homeOffsets).map { engine, home in
+        session = MultiDicePhysicsSession(count: diceCount, kind: dieKind, bowl: bowl)
+        rigs = session.currentPoses.map { pose in
             let rig = GummyDiceEntityRig(
-                geometry: engine.geometry,
-                homeOffset: home,
+                geometry: session.geometry,
+                homeOffset: .zero,
                 theme: currentTheme,
                 isDarkMode: isDarkMode,
                 decisionFaces: decisionFaces
             )
-            rig.applyPose(engine.currentPose, materialKind: currentTheme.materialKind)
+            rig.applyPose(pose, materialKind: currentTheme.materialKind)
             diceRoot.addChild(rig.rootXZ)
             return rig
         }
-        rollOutcomes = Array(repeating: nil, count: engines.count)
         isRolling = false
         haptics.stopAll()
         clearParticles()
+    }
+
+    // MARK: - 3D Shallow Bowl & Rim Arc Lathe Meshes (Q7)
+
+    private static func makeShallowBowlMesh(bowl: BowlGeometry) -> MeshResource {
+        // Cross-section (radius, y) from center floor -> concave curve -> beveled 1.25cm lip -> outer wall -> flat base
+        let rIn = bowl.innerRimRadius
+        let rOut = bowl.outerRadius
+        let hRim = bowl.rimHeight
+        let profile: [(r: Float, y: Float)] = [
+            (0.000, bowl.floorHeight(atRadius: 0.000)),
+            (0.020, bowl.floorHeight(atRadius: 0.020)),
+            (0.045, bowl.floorHeight(atRadius: 0.045)),
+            (0.068, bowl.floorHeight(atRadius: 0.068)),
+            (0.078, bowl.floorHeight(atRadius: 0.078)),
+            (0.0815, bowl.floorHeight(atRadius: 0.0815) + 0.0014),
+            (rIn,    bowl.floorHeight(atRadius: rIn) + 0.0046),
+            (rIn + 0.0016, hRim * 0.78),
+            (rIn + 0.0028, hRim),
+            (rIn + 0.0048, hRim + 0.0009),
+            (rOut - 0.0010, hRim + 0.0002),
+            (rOut, hRim * 0.78),
+            (rOut - 0.0012, -0.0055),
+            (0.000, -0.0055),
+        ]
+        return buildLatheMesh(name: "shallow_bowl", profile: profile, segments: 72)
+    }
+
+    private static func makeRimAccentMesh(bowl: BowlGeometry) -> MeshResource {
+        let rIn = bowl.innerRimRadius
+        let rOut = bowl.outerRadius
+        let hRim = bowl.rimHeight
+        let profile: [(r: Float, y: Float)] = [
+            (rIn + 0.0024, hRim + 0.0003),
+            (rIn + 0.0048, hRim + 0.0014),
+            (rOut - 0.0008, hRim + 0.0006),
+            (rOut + 0.0004, hRim - 0.0008),
+        ]
+        return buildLatheMesh(name: "bowl_rim_accent", profile: profile, segments: 72)
+    }
+
+    private static func makeRimArcMesh(bowl: BowlGeometry) -> MeshResource {
+        // Curved ±24° glowing arc along the inner rim lip centered around +X (theta = 0)
+        let rInner = bowl.innerRimRadius + 0.0012
+        let rOuter = bowl.outerRadius - 0.0006
+        let yLow = bowl.rimHeight * 0.62
+        let yHigh = bowl.rimHeight + 0.0020
+        let arcSteps = 18
+        let halfArc: Float = 24.0 * .pi / 180.0
+
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+
+        for j in 0...arcSteps {
+            let frac = Float(j) / Float(arcSteps)
+            let theta = -halfArc + frac * (2.0 * halfArc)
+            let c = cos(theta)
+            let s = sin(theta)
+            // Inner lower lip -> top crest -> outer lip (x = r cos θ, z = -r sin θ)
+            let p0 = SIMD3<Float>(rInner * c, yLow, -rInner * s)
+            let p1 = SIMD3<Float>(((rInner + rOuter) * 0.5) * c, yHigh, -((rInner + rOuter) * 0.5) * s)
+            let p2 = SIMD3<Float>(rOuter * c, yLow + 0.003, -rOuter * s)
+            positions.append(contentsOf: [p0, p1, p2])
+            normals.append(contentsOf: [
+                simd_normalize(SIMD3<Float>(-c, 0.7, s)),
+                SIMD3<Float>(0, 1, 0),
+                simd_normalize(SIMD3<Float>(c, 0.7, -s)),
+            ])
+            uvs.append(contentsOf: [SIMD2<Float>(frac, 0), SIMD2<Float>(frac, 0.5), SIMD2<Float>(frac, 1)])
+        }
+
+        for j in 0..<arcSteps {
+            let a = UInt32(j * 3)
+            let b = UInt32((j + 1) * 3)
+            for strip: UInt32 in 0..<2 {
+                indices.append(contentsOf: [a + strip, a + strip + 1, b + strip + 1])
+                indices.append(contentsOf: [a + strip, b + strip + 1, b + strip])
+            }
+        }
+
+        var desc = MeshDescriptor(name: "bowl_rim_hit_arc")
+        desc.positions = MeshBuffers.Positions(positions)
+        desc.normals = MeshBuffers.Normals(normals)
+        desc.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+        desc.primitives = .triangles(indices)
+        return (try? MeshResource.generate(from: [desc])) ?? .generateSphere(radius: 0.005)
+    }
+
+    private static func buildLatheMesh(
+        name: String,
+        profile: [(r: Float, y: Float)],
+        segments: Int
+    ) -> MeshResource {
+        let pCount = profile.count
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+        positions.reserveCapacity(pCount * (segments + 1))
+        normals.reserveCapacity(pCount * (segments + 1))
+        uvs.reserveCapacity(pCount * (segments + 1))
+
+        // Precompute smooth 2D outward profile normals `(nr, ny)` using `(dr, dy)` rotated +90° -> `(-dy, dr)`
+        var profNormals: [(nr: Float, ny: Float)] = []
+        for k in 0..<pCount {
+            let prev = profile[max(0, k - 1)]
+            let next = profile[min(pCount - 1, k + 1)]
+            let dr = next.r - prev.r
+            let dy = next.y - prev.y
+            let len = max(hypot(dr, dy), 1e-6)
+            profNormals.append((-dy / len, dr / len))
+        }
+
+        for j in 0...segments {
+            let u = Float(j) / Float(segments)
+            let theta = u * (2.0 * .pi)
+            let c = cos(theta)
+            let s = sin(theta)
+            for k in 0..<pCount {
+                let pt = profile[k]
+                let pn = profNormals[k]
+                positions.append(SIMD3<Float>(pt.r * c, pt.y, -pt.r * s))
+                normals.append(simd_normalize(SIMD3<Float>(pn.nr * c, pn.ny, -pn.nr * s)))
+                uvs.append(SIMD2<Float>(u, Float(k) / Float(max(1, pCount - 1))))
+            }
+        }
+
+        for j in 0..<segments {
+            let ringA = UInt32(j * pCount)
+            let ringB = UInt32((j + 1) * pCount)
+            for k in 0..<(pCount - 1) {
+                let a0 = ringA + UInt32(k)
+                let a1 = a0 + 1
+                let b0 = ringB + UInt32(k)
+                let b1 = b0 + 1
+                indices.append(contentsOf: [a0, a1, b1, a0, b1, b0])
+            }
+        }
+
+        var desc = MeshDescriptor(name: name)
+        desc.positions = MeshBuffers.Positions(positions)
+        desc.normals = MeshBuffers.Normals(normals)
+        desc.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+        desc.primitives = .triangles(indices)
+        return (try? MeshResource.generate(from: [desc])) ?? .generateCylinder(height: 0.008, radius: 0.0888)
+    }
+
+    // MARK: - Single-Die Touch Hit-Testing & Gesture Triggers (Q1/Q6)
+
+    /// Projects each die's 3D bowl position into SwiftUI view coordinates so touching a specific die in 2-3 dice mode targets only that die.
+    func hitTestDie(at point: CGPoint, in viewSize: CGSize) -> Int? {
+        guard diceCount > 1, viewSize.width > 1, viewSize.height > 1 else { return nil }
+        let forward = simd_normalize(cameraTarget - cameraPosition)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        let up = simd_cross(right, forward)
+
+        let tanHalfX = tan((cameraFovDegrees * .pi / 180.0) * 0.5)
+        let aspect = Float(viewSize.width / viewSize.height)
+        let tanHalfY = tanHalfX / max(aspect, 0.2)
+
+        var bestIndex: Int?
+        var bestDist: CGFloat = .greatestFiniteMagnitude
+
+        for (i, pose) in session.currentPoses.enumerated() {
+            let worldP = SIMD3<Float>(pose.positionXZ.x, pose.elevationY, pose.positionXZ.y)
+            let d = worldP - cameraPosition
+            let zCam = simd_dot(d, forward)
+            guard zCam > 0.02 else { continue }
+
+            let ndcX = simd_dot(d, right) / (zCam * tanHalfX)
+            let ndcY = simd_dot(d, up) / (zCam * tanHalfY)
+            let sx = CGFloat(0.5 + 0.5 * ndcX) * viewSize.width
+            let sy = CGFloat(0.5 - 0.5 * ndcY) * viewSize.height
+            let radiusPx = CGFloat(session.geometry.boundingRadius / (zCam * tanHalfX)) * (viewSize.width * 0.5) * 1.22
+            let hitRadius = max(radiusPx, 36.0)
+
+            let dist = hypot(point.x - sx, point.y - sy)
+            if dist <= hitRadius && dist < bestDist {
+                bestDist = dist
+                bestIndex = i
+            }
+        }
+        return bestIndex
+    }
+
+    func beginTouchHold(targetDieIndex: Int?) {
+        guard !isRolling else { return }
+        isTouchHolding = true
+        touchHoldElapsed = 0
+        chargeProgress = 0
+        chargePulseCooldown = 0
+        chargeTargetIndex = targetDieIndex
+    }
+
+    func cancelCharge() {
+        let wasCharging = chargeProgress > 0
+        isTouchHolding = false
+        touchHoldElapsed = 0
+        chargeProgress = 0
+        chargePulseCooldown = 0
+        chargeTargetIndex = nil
+        if wasCharging && !isRolling {
+            for (i, pose) in session.currentPoses.enumerated() where i < rigs.count {
+                rigs[i].applyPose(pose, materialKind: currentTheme.materialKind)
+            }
+        }
+    }
+
+    func triggerRoll() {
+        cancelCharge()
+        startSessionRoll(input: .tapOrShake)
+    }
+
+    func triggerFlick(screenVelocity: CGVector, targetDieIndex: Int?) {
+        cancelCharge()
+        // Project 2D screen swipe velocity (pt/s) onto bowl XZ plane respecting the 8° camera azimuth
+        let forward = simd_normalize(cameraTarget - cameraPosition)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        let up = simd_cross(right, forward)
+        let rightXZ = simd_normalize(SIMD2<Float>(right.x, right.z))
+        let downXZ = simd_normalize(SIMD2<Float>(-up.x, -up.z))
+
+        let vxPt = Float(screenVelocity.dx)
+        let vyPt = Float(screenVelocity.dy)
+        let rawWorld = rightXZ * vxPt + downXZ * vyPt
+        let rawMagPt = simd_length(rawWorld)
+        let speedMeters = min(1.75, max(0.24, rawMagPt / 1150.0))
+        let dirXZ: SIMD2<Float> = rawMagPt > 1e-4 ? (rawWorld / rawMagPt) : SIMD2<Float>(0, -1)
+
+        startSessionRoll(input: .flick(velocityXZ: dirXZ * speedMeters, targetIndex: targetDieIndex))
+    }
+
+    func triggerChargeRelease(power: Float, targetDieIndex: Int?) {
+        cancelCharge()
+        startSessionRoll(input: .chargeRelease(power: power, targetIndex: targetDieIndex))
+    }
+
+    private func startSessionRoll(input: ThrowInput) {
+        guard case .started(_, let events) = session.requestRoll(
+            input: input,
+            material: currentTheme.materialKind,
+            reduceMotion: reduceMotion
+        ) else {
+            return
+        }
+        hasEverRolled = true
+        isRolling = true
+
+        if hapticsEnabled {
+            haptics.schedule(events: events, materialKind: currentTheme.materialKind)
+        } else {
+            haptics.stopAll()
+        }
     }
 
     func updateAppearance(theme: DiceFlavorTheme, isDarkMode: Bool) {
@@ -566,31 +846,6 @@ final class GummyDiceSceneController {
         dishRimEntity?.model?.materials = [rimMat]
     }
 
-    func triggerRoll() {
-        // All dice are thrown together, so one shared mis-tap guard keeps them in sync
-        guard !engines.isEmpty,
-              !engines.contains(where: { $0.activePlan != nil && $0.elapsed < $0.mistapGuardSeconds }) else {
-            return
-        }
-
-        var events: [FeedbackEvent] = []
-        for engine in engines {
-            if case .started(let plan, _) = engine.requestRoll(reduceMotion: reduceMotion) {
-                events.append(contentsOf: plan.events)
-            }
-        }
-        hasEverRolled = true
-        isRolling = true
-        rollOutcomes = Array(repeating: nil, count: engines.count)
-
-        if hapticsEnabled {
-            events.sort { $0.time < $1.time }
-            haptics.schedule(events: events, materialKind: currentTheme.materialKind)
-        } else {
-            haptics.stopAll()
-        }
-    }
-
     func handleForeground() {
         haptics.restartAfterForeground()
         audio.prepareIfNeeded()
@@ -598,56 +853,102 @@ final class GummyDiceSceneController {
 
     func stepFrame(deltaTime rawDt: TimeInterval) {
         let dt = min(max(rawDt, 0), 0.05)
+        let fdt = Float(dt)
         let materialKind = currentTheme.materialKind
 
-        for (i, engine) in engines.enumerated() {
-            let out = engine.step(deltaTime: dt, reduceMotion: reduceMotion)
-            rigs[i].applyPose(out.pose, materialKind: materialKind)
+        // Pure 3D long-press charge feedback (downward compression + accelerating micro-jitter + haptic ticks)
+        if isTouchHolding && !isRolling {
+            touchHoldElapsed += fdt
+            if touchHoldElapsed >= 0.18 {
+                let p = min(1.0, (touchHoldElapsed - 0.18) / 1.02)
+                chargeProgress = p
+                let freq: Float = 26.0 + p * 38.0
+                let amp: Float = (0.0005 + p * 0.0020)
+                let jitter = SIMD2<Float>(sin(touchHoldElapsed * freq) * amp, cos(touchHoldElapsed * freq * 1.17) * amp)
+                let scaleY: Float = 1.0 - p * (materialKind == .gummy ? 0.16 : 0.07)
+                let tiltAngle = sin(touchHoldElapsed * freq * 0.8) * (0.03 + p * 0.07)
+                let tiltQ = simd_quatf(angle: tiltAngle, axis: SIMD3<Float>(0, 0, 1))
 
-            // Fire millisecond-accurate sound effects for any newly crossed events
-            if soundEnabled {
-                let streak = diceCount == 1 ? max(1, engine.streakCount) : 1
-                for ev in out.firedEvents {
-                    audio.play(event: ev, materialKind: materialKind, streakCount: streak)
+                for (i, pose) in session.currentPoses.enumerated() where i < rigs.count {
+                    let affected = (chargeTargetIndex == nil || chargeTargetIndex == i)
+                    if affected {
+                        rigs[i].applyPose(
+                            pose,
+                            materialKind: materialKind,
+                            chargeJitterXZ: jitter,
+                            chargeScaleY: scaleY,
+                            chargeTilt: tiltQ
+                        )
+                    } else {
+                        rigs[i].applyPose(pose, materialKind: materialKind)
+                    }
+                }
+
+                chargePulseCooldown -= fdt
+                if chargePulseCooldown <= 0 {
+                    chargePulseCooldown = max(0.045, 0.115 - p * 0.070)
+                    if hapticsEnabled {
+                        haptics.playChargePulse(progress: p)
+                    }
                 }
             }
-            if let settled = out.settledOutcome {
-                rollOutcomes[i] = settled
+        }
+
+        if isRolling {
+            let out = session.step(deltaTime: dt)
+            for (i, pose) in out.poses.enumerated() where i < rigs.count {
+                rigs[i].applyPose(pose, materialKind: materialKind)
+            }
+
+            let streak = diceCount == 1 ? max(1, session.singleDieStreakCount) : 1
+            for ev in out.firedEvents {
+                if soundEnabled {
+                    audio.play(event: ev, materialKind: materialKind, streakCount: streak)
+                }
+                if ev.kind == .rimHit, let az = ev.azimuth {
+                    triggerRimHitArc(azimuth: az, intensity: ev.intensity)
+                }
+            }
+
+            if let outcomes = out.settledOutcomes {
+                isRolling = false
+                handleSettledOutcomes(outcomes)
             }
         }
 
-        // Trigger visual easter eggs once every die has come to rest
-        if isRolling, engines.allSatisfy({ $0.activePlan == nil }) {
-            isRolling = false
-            handleSettledOutcomes()
-        }
-
-        updateParticles(dt: Float(dt))
-        updateEffects(dt: Float(dt))
+        updateParticles(dt: fdt)
+        updateEffects(dt: fdt)
     }
 
-    private func handleSettledOutcomes() {
-        let settled = rollOutcomes.enumerated().compactMap { i, outcome in outcome.map { (index: i, outcome: $0) } }
-        guard !settled.isEmpty else { return }
+    private func triggerRimHitArc(azimuth: Float, intensity: Float) {
+        guard let arc = rimArcEntity else { return }
+        // Lathe convention uses x = r cos θ, z = -r sin θ, so world azimuth atan2(z, x) maps to Y rotation -azimuth
+        arc.orientation = simd_quatf(angle: -azimuth, axis: SIMD3<Float>(0, 1, 0))
+        arc.isEnabled = true
+        rimArcAge = 0
+        rimArcIntensity = min(1.0, max(0.35, intensity))
+    }
 
-        // One die: consecutive identical faces. Several dice: every die showing the same face in one throw.
+    private func handleSettledOutcomes(_ outcomes: [SettledOutcome]) {
+        guard !outcomes.isEmpty else { return }
+
         let celebrate: Bool
         let bigCelebrate: Bool
-        if settled.count == 1 {
-            celebrate = settled[0].outcome.streakCount >= 2
-            bigCelebrate = settled[0].outcome.streakCount >= 3
+        if outcomes.count == 1 {
+            celebrate = outcomes[0].streakCount >= 2
+            bigCelebrate = outcomes[0].streakCount >= 3
         } else {
-            celebrate = Set(settled.map(\.outcome.face)).count == 1
+            celebrate = Set(outcomes.map(\.face)).count == 1
             bigCelebrate = celebrate
         }
 
         clearParticles()
-        let share: Float = settled.count == 1 ? 1.0 : 0.6
-        for (i, outcome) in settled {
+        let share: Float = outcomes.count == 1 ? 1.0 : 0.6
+        for (i, outcome) in outcomes.enumerated() where i < session.currentPoses.count {
             spawnOutcomeParticles(
                 mood: outcome.mood,
-                restXZ: engines[i].currentPose.positionXZ + layout.homeOffsets[i],
-                edgeLength: layout.edgeLength,
+                restXZ: session.currentPoses[i].positionXZ,
+                edgeLength: session.geometry.size,
                 multiplier: (celebrate ? 1.5 : 1.0) * share
             )
         }
@@ -766,6 +1067,22 @@ final class GummyDiceSceneController {
             }
             for rig in rigs {
                 rig.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: boost, decisionFaces: decisionFaces)
+            }
+        }
+
+        // Localized glowing rim-hit arc fading smoothly along the shallow bowl lip (Q7)
+        if rimArcAge >= 0, let arc = rimArcEntity {
+            rimArcAge += dt
+            let duration: Float = 0.36
+            if rimArcAge >= duration {
+                rimArcAge = -1
+                arc.isEnabled = false
+            } else {
+                let t = rimArcAge / duration
+                let alpha = (1.0 - t) * (1.0 - t) * min(0.85, 0.35 + rimArcIntensity * 0.55)
+                var mat = UnlitMaterial(color: isDarkMode ? .white : currentTheme.pipAccentColor.uiColor)
+                mat.blending = .transparent(opacity: .init(floatLiteral: alpha))
+                arc.model?.materials = [mat]
             }
         }
 

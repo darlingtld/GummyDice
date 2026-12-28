@@ -35,6 +35,9 @@ public struct FeedbackEvent: Sendable, Identifiable, Equatable {
     public enum Kind: String, Sendable, Equatable {
         case launch
         case bounce
+        case rimHit
+        case dieCollision
+        case coinFlutter
         case teeterTick
         case flipCrest
         case settle
@@ -46,12 +49,15 @@ public struct FeedbackEvent: Sendable, Identifiable, Equatable {
     public let time: Double
     public let kind: Kind
     public let intensity: Float // 0...1
+    /// Optional impact angle on the circular bowl rim (`atan2(z, x)`), populated for `.rimHit`.
+    public let azimuth: Float?
 
-    public init(id: Int, time: Double, kind: Kind, intensity: Float) {
+    public init(id: Int = 0, time: Double, kind: Kind, intensity: Float, azimuth: Float? = nil) {
         self.id = id
         self.time = time
         self.kind = kind
         self.intensity = intensity
+        self.azimuth = azimuth
     }
 }
 

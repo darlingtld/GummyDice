@@ -196,21 +196,127 @@ struct RollTrajectoryEngineTests {
         }
     }
 
-    @Test("Multi-dice layouts keep every pair of homes beyond the no-contact clearance and inside the dish")
+    @Test("Multi-dice layouts keep initial home positions non-overlapping and comfortably inside the bowl rim")
     func multiDiceLayoutClearance() {
+        let bowl = BowlGeometry.standard
         for count in MultiDiceLayout.supportedCounts {
             let layout = MultiDiceLayout.layout(count: count)
             #expect(layout.homeOffsets.count == count)
-            let clearance = MultiDiceLayout.clearanceDistance(edgeLength: layout.edgeLength, swayFraction: layout.maxSwayFraction)
+            let bound = MultiDiceLayout.boundingRadius(edgeLength: layout.edgeLength)
             for i in 0..<count {
                 for j in (i + 1)..<count {
-                    #expect(simd_distance(layout.homeOffsets[i], layout.homeOffsets[j]) >= clearance)
+                    #expect(simd_distance(layout.homeOffsets[i], layout.homeOffsets[j]) >= 2.0 * bound)
                 }
-                let outerReach = simd_length(layout.homeOffsets[i])
-                    + MultiDiceLayout.boundingRadius(edgeLength: layout.edgeLength)
-                    + layout.maxSwayFraction * layout.edgeLength
-                #expect(outerReach <= 0.0888, "Dice must stay strictly inside the frosted dish")
+                let outerReach = simd_length(layout.homeOffsets[i]) + bound
+                #expect(outerReach <= bowl.innerRimRadius, "Dice must start strictly inside the bowl inner rim")
             }
+        }
+    }
+
+    @Test("Shared-bowl MultiBodyDiceSimulator triggers real die-to-die collisions, rim rebounds, and flat settling")
+    func multiBodyCollisionsAndRimRebound() {
+        var rng = SeededGenerator(seed: 777123)
+        let session = MultiDicePhysicsSession(count: 3, kind: .pips)
+
+        let p0 = session.currentPoses[0].positionXZ
+        let p1 = session.currentPoses[1].positionXZ
+        let dir = simd_normalize(p1 - p0)
+        guard case .started(let dur, let events) = session.requestRoll(
+            input: .flick(velocityXZ: dir * 1.15, targetIndex: 0),
+            material: .porcelain,
+            using: &rng
+        ) else {
+            Issue.record("Flick failed to start")
+            return
+        }
+        #expect(dur > 0.3 && dur <= 4.6)
+        #expect(events.contains(where: { $0.kind == .dieCollision }))
+
+        var settled: [SettledOutcome]?
+        while settled == nil {
+            let out = session.step(deltaTime: 1.0 / 60.0)
+            for pose in out.poses {
+                #expect(pose.lowestPointY >= -1e-5)
+                #expect(simd_length(pose.positionXZ) <= session.bowl.innerRimRadius + 1e-4)
+            }
+            settled = out.settledOutcomes
+        }
+        #expect(settled?.count == 3)
+        for pose in session.currentPoses {
+            #expect(session.geometry.restingValue(orientation: pose.orientation).alignment > 0.996)
+        }
+    }
+
+    @Test("Position continuity holds across consecutive rolls and hard flicks strike the bowl rim with azimuth")
+    func positionContinuityAndRimHit() {
+        var rng = SeededGenerator(seed: 998877)
+        let session = MultiDicePhysicsSession(count: 1, kind: .d20)
+
+        guard case .started(let dur, let events) = session.requestRoll(
+            input: .flick(velocityXZ: SIMD2<Float>(1.60, 0.05), targetIndex: nil),
+            material: .glass,
+            using: &rng
+        ) else {
+            Issue.record("Rim flick failed")
+            return
+        }
+        let rimEvents = events.filter { $0.kind == .rimHit }
+        #expect(!rimEvents.isEmpty)
+        #expect(rimEvents.allSatisfy { $0.azimuth != nil })
+
+        let out1 = session.step(deltaTime: dur + 0.1)
+        #expect(out1.settledOutcomes?.count == 1)
+        let restXZAfterRoll1 = session.currentPoses[0].positionXZ
+
+        guard case .started = session.requestRoll(input: .tapOrShake, material: .glass, using: &rng) else {
+            Issue.record("Second roll failed")
+            return
+        }
+        let firstStep = session.step(deltaTime: 0.0)
+        #expect(simd_distance(firstStep.poses[0].positionXZ, restXZAfterRoll1) < 1e-4)
+    }
+
+    @Test("Gummy exhibits underdamped spring wobble while metal stays strictly rigid, and anti-stacking slides upper die flat")
+    func materialWobbleAndAntiStacking() {
+        var rng = SeededGenerator(seed: 314159)
+
+        let gummySession = MultiDicePhysicsSession(count: 1, kind: .pips)
+        _ = gummySession.requestRoll(input: .chargeRelease(power: 0.8, targetIndex: nil), material: .gummy, using: &rng)
+        var sawGummySquash = false
+        var sawGummyOvershoot = false
+        while gummySession.isRolling {
+            let out = gummySession.step(deltaTime: 1.0 / 120.0)
+            let sy = out.poses[0].scale.y
+            if sy < 0.94 { sawGummySquash = true }
+            if sy > 1.02 { sawGummyOvershoot = true }
+        }
+        #expect(sawGummySquash)
+        #expect(sawGummyOvershoot)
+
+        let metalSession = MultiDicePhysicsSession(count: 1, kind: .pips)
+        _ = metalSession.requestRoll(input: .chargeRelease(power: 0.8, targetIndex: nil), material: .metal, using: &rng)
+        while metalSession.isRolling {
+            let out = metalSession.step(deltaTime: 1.0 / 60.0)
+            #expect(out.poses[0].scale == SIMD3<Float>(repeating: 1))
+        }
+
+        // Anti-stacking: place die 1 directly above die 0 and ensure both settle flat side-by-side
+        let geo = DieGeometry.make(kind: .pips, edgeLength: 0.048, cornerRadius: 0.012)
+        let stacked = MultiBodyDiceSimulator.simulate(
+            initialStates: [
+                BodyInitialState(position: SIMD3<Float>(0, 0.024, 0), orientation: geo.restingOrientation(value: 1), linearVelocity: .zero, angularVelocity: .zero),
+                BodyInitialState(position: SIMD3<Float>(0.002, 0.075, 0.001), orientation: geo.restingOrientation(value: 6), linearVelocity: SIMD3<Float>(0, -0.1, 0), angularVelocity: .zero),
+            ],
+            geometry: geo,
+            material: .wood
+        )
+        let finalDist = hypot(
+            stacked.finalPositions[0].x - stacked.finalPositions[1].x,
+            stacked.finalPositions[0].z - stacked.finalPositions[1].z
+        )
+        #expect(finalDist > 0.042)
+        for q in stacked.finalOrientations {
+            #expect(geo.restingValue(orientation: q).alignment > 0.996)
         }
     }
 

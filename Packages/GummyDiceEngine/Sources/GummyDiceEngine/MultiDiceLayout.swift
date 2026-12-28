@@ -41,30 +41,28 @@ public enum MultiDiceLayout {
             scale = 1.0
             sway = maxSwayFraction
         case 2:
-            scale = 0.68
+            scale = 0.80
             sway = 0.20
         default:
-            scale = 0.58
+            scale = 0.72
             sway = 0.18
         }
         let edge = baseEdgeLength * scale
-        // 3% safety margin over the exact clearance bound
-        let spacing = clearanceDistance(edgeLength: edge, swayFraction: sway) * 1.03
+        // Generous initial non-overlapping spacing inside the shared bowl (Q12)
+        let minNonOverlap = 2.0 * boundingRadius(edgeLength: edge) * 1.06
 
         let offsets: [SIMD2<Float>]
         switch n {
         case 1:
             offsets = [.zero]
         case 2:
-            // Portrait-friendly diagonal so both dice stay well inside narrow iPhone width
-            let half = spacing * 0.5
-            let angle: Float = 52.0 * .pi / 180.0
+            let half = max(minNonOverlap * 0.5, 0.036)
+            let angle: Float = 36.0 * .pi / 180.0
             let dx = half * cos(angle)
             let dz = half * sin(angle)
             offsets = [SIMD2<Float>(-dx, -dz), SIMD2<Float>(dx, dz)]
         default:
-            // Equilateral triangle: one die at the back (top of screen), two in front
-            let circumradius = spacing / sqrt(3)
+            let circumradius = max(minNonOverlap / sqrt(3), 0.0375)
             offsets = [
                 SIMD2<Float>(0, -circumradius),
                 SIMD2<Float>(-circumradius * 0.866_025_4, circumradius * 0.5),

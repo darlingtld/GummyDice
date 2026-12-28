@@ -44,6 +44,30 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
                 return Float((body + drop) * env * 0.62)
             }
 
+        case .rimHit:
+            // Deeper cushioned tray-rim thump
+            return renderTone(sampleRate: sr, duration: 0.105, format: format) { t, _ in
+                let freq = 118.0 + 68.0 * (1.0 - exp(-t * 26.0))
+                let env = exp(-t * 28.0) * min(1.0, t / 0.003)
+                let body = sin(2 * .pi * freq * t) * 0.82 + sin(2 * .pi * 290.0 * t) * 0.18
+                return Float(body * env * 0.64)
+            }
+
+        case .dieCollision:
+            // Bouncy double-jelly squishy pop when two gummy dice collide
+            return renderTone(sampleRate: sr, duration: 0.095, format: format) { t, _ in
+                let freq = 265.0 + 205.0 * (1.0 - exp(-t * 48.0))
+                let env = exp(-t * 34.0) * min(1.0, t / 0.002)
+                return Float((sin(2 * .pi * freq * t) * 0.72 + sin(2 * .pi * freq * 1.5 * t) * 0.28) * env * 0.64)
+            }
+
+        case .coinFlutter:
+            // Soft rapid gummy rim flutter tick
+            return renderTone(sampleRate: sr, duration: 0.045, format: format) { t, _ in
+                let env = exp(-t * 88.0) * min(1.0, t / 0.002)
+                return Float(sin(2 * .pi * 460.0 * t) * env * 0.45)
+            }
+
         case .teeterTick:
             // Delicate soft droplet tick for edge teeter suspense
             return renderTone(sampleRate: sr, duration: 0.065, format: format) { t, dur in
@@ -123,6 +147,31 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
                 return Float((click + m1 + m2 + m3) * 0.68)
             }
 
+        case .rimHit:
+            // Deeper wooden tray-rim knock
+            return renderTone(sampleRate: sr, duration: 0.088, format: format) { t, _ in
+                let click = exp(-t * 280.0) * sin(2 * .pi * 1420.0 * t) * 0.28
+                let m1 = exp(-t * 54.0) * sin(2 * .pi * 430.0 * t) * 0.72
+                let m2 = exp(-t * 86.0) * sin(2 * .pi * 880.0 * t) * 0.32
+                return Float((click + m1 + m2) * 0.62)
+            }
+
+        case .dieCollision:
+            // Bright hardwood-on-hardwood clack
+            return renderTone(sampleRate: sr, duration: 0.075, format: format) { t, _ in
+                let click = exp(-t * 400.0) * sin(2 * .pi * 2450.0 * t) * 0.42
+                let m1 = exp(-t * 78.0) * sin(2 * .pi * 890.0 * t) * 0.58
+                let m2 = exp(-t * 112.0) * sin(2 * .pi * 1640.0 * t) * 0.34
+                return Float((click + m1 + m2) * 0.62)
+            }
+
+        case .coinFlutter:
+            return renderTone(sampleRate: sr, duration: 0.04, format: format) { t, _ in
+                let m1 = exp(-t * 135.0) * sin(2 * .pi * 1240.0 * t) * 0.62
+                let m2 = exp(-t * 190.0) * sin(2 * .pi * 2180.0 * t) * 0.28
+                return Float((m1 + m2) * 0.48)
+            }
+
         case .teeterTick:
             // Delicate light wood edge tick
             return renderTone(sampleRate: sr, duration: 0.050, format: format) { t, _ in
@@ -192,6 +241,27 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
                 let m3 = exp(-t * 130.0) * sin(2 * .pi * 4400.0 * t) * 0.15
                 return Float((click + m1 + m2 + m3) * 0.60)
             }
+        case .rimHit:
+            return renderTone(sampleRate: sr, duration: 0.09, format: format) { t, _ in
+                let click = exp(-t * 340.0) * sin(2 * .pi * 2500.0 * t) * 0.30
+                let m1 = exp(-t * 62.0) * sin(2 * .pi * 1320.0 * t) * 0.62
+                let m2 = exp(-t * 95.0) * sin(2 * .pi * 2260.0 * t) * 0.28
+                return Float((click + m1 + m2) * 0.60)
+            }
+        case .dieCollision:
+            // Crisp mahjong tile-on-tile bone-china snap
+            return renderTone(sampleRate: sr, duration: 0.085, format: format) { t, _ in
+                let click = exp(-t * 460.0) * sin(2 * .pi * 4200.0 * t) * 0.42
+                let m1 = exp(-t * 76.0) * sin(2 * .pi * 2380.0 * t) * 0.56
+                let m2 = exp(-t * 105.0) * sin(2 * .pi * 3720.0 * t) * 0.32
+                return Float((click + m1 + m2) * 0.64)
+            }
+        case .coinFlutter:
+            return renderTone(sampleRate: sr, duration: 0.04, format: format) { t, _ in
+                let m1 = exp(-t * 150.0) * sin(2 * .pi * 2750.0 * t) * 0.58
+                let m2 = exp(-t * 210.0) * sin(2 * .pi * 4120.0 * t) * 0.30
+                return Float((m1 + m2) * 0.46)
+            }
         case .launch:
             return renderTone(sampleRate: sr, duration: 0.08, format: format) { t, _ in
                 let m1 = exp(-t * 60.0) * sin(2 * .pi * 1600.0 * t) * 0.60
@@ -249,6 +319,27 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
                 let m3 = exp(-t * 70.0) * sin(2 * .pi * 6100.0 * t) * 0.15
                 return Float((click + m1 + m2 + m3) * 0.60)
             }
+        case .rimHit:
+            return renderTone(sampleRate: sr, duration: 0.14, format: format) { t, _ in
+                let m1 = exp(-t * 36.0) * sin(2 * .pi * 2150.0 * t) * 0.58
+                let m2 = exp(-t * 54.0) * sin(2 * .pi * 3420.0 * t) * 0.32
+                return Float((m1 + m2) * 0.58)
+            }
+        case .dieCollision:
+            // Sparkling high-harmonic crystal-on-crystal clink
+            return renderTone(sampleRate: sr, duration: 0.18, format: format) { t, _ in
+                let click = exp(-t * 560.0) * sin(2 * .pi * 7600.0 * t) * 0.28
+                let m1 = exp(-t * 24.0) * sin(2 * .pi * 3360.0 * t) * 0.52
+                let m2 = exp(-t * 36.0) * sin(2 * .pi * 5140.0 * t) * 0.32
+                let m3 = exp(-t * 52.0) * sin(2 * .pi * 6980.0 * t) * 0.18
+                return Float((click + m1 + m2 + m3) * 0.62)
+            }
+        case .coinFlutter:
+            return renderTone(sampleRate: sr, duration: 0.05, format: format) { t, _ in
+                let m1 = exp(-t * 115.0) * sin(2 * .pi * 4680.0 * t) * 0.52
+                let m2 = exp(-t * 165.0) * sin(2 * .pi * 6450.0 * t) * 0.28
+                return Float((m1 + m2) * 0.45)
+            }
         case .launch:
             return renderTone(sampleRate: sr, duration: 0.10, format: format) { t, _ in
                 let m1 = exp(-t * 40.0) * sin(2 * .pi * 2200.0 * t) * 0.60
@@ -304,6 +395,29 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
                 let m2 = exp(-t * 26.0) * sin(2 * .pi * 3410.0 * t) * 0.30
                 let m3 = exp(-t * 40.0) * sin(2 * .pi * 5180.0 * t) * 0.18
                 return Float((click + m1 + m2 + m3) * 0.60)
+            }
+        case .rimHit:
+            return renderTone(sampleRate: sr, duration: 0.20, format: format) { t, _ in
+                let click = exp(-t * 360.0) * sin(2 * .pi * 3400.0 * t) * 0.26
+                let m1 = exp(-t * 22.0) * sin(2 * .pi * 920.0 * t) * 0.58
+                let m2 = exp(-t * 34.0) * sin(2 * .pi * 2680.0 * t) * 0.30
+                return Float((click + m1 + m2) * 0.62)
+            }
+        case .dieCollision:
+            // Resonant brass-on-brass ringing clink
+            return renderTone(sampleRate: sr, duration: 0.28, format: format) { t, _ in
+                let click = exp(-t * 460.0) * sin(2 * .pi * 5400.0 * t) * 0.34
+                let m1 = exp(-t * 14.0) * sin(2 * .pi * 1680.0 * t) * 0.52
+                let m2 = exp(-t * 20.0) * sin(2 * .pi * 3920.0 * t) * 0.32
+                let m3 = exp(-t * 32.0) * sin(2 * .pi * 6120.0 * t) * 0.18
+                return Float((click + m1 + m2 + m3) * 0.62)
+            }
+        case .coinFlutter:
+            // Iconic rapid metallic Euler's disk coin rim-tap
+            return renderTone(sampleRate: sr, duration: 0.06, format: format) { t, _ in
+                let m1 = exp(-t * 95.0) * sin(2 * .pi * 3840.0 * t) * 0.54
+                let m2 = exp(-t * 140.0) * sin(2 * .pi * 6240.0 * t) * 0.30
+                return Float((m1 + m2) * 0.48)
             }
         case .launch:
             return renderTone(sampleRate: sr, duration: 0.15, format: format) { t, _ in
@@ -390,7 +504,7 @@ final class JellyAudioSynthesizer {
         configureAmbientSession()
         if !isPrepared {
             isPrepared = true
-            let allKinds: [FeedbackEvent.Kind] = [.launch, .bounce, .teeterTick, .flipCrest, .settle, .easterEgg6, .easterEgg1]
+            let allKinds: [FeedbackEvent.Kind] = [.launch, .bounce, .rimHit, .dieCollision, .coinFlutter, .teeterTick, .flipCrest, .settle, .easterEgg6, .easterEgg1]
             for material in DiceMaterialKind.allCases {
                 var bank: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
                 for kind in allKinds {
@@ -425,16 +539,21 @@ final class JellyAudioSynthesizer {
         let voice = voices[nextVoiceIndex]
         nextVoiceIndex = (nextVoiceIndex + 1) % voices.count
 
-        // Dynamic pitch variation: louder bounces pitch slightly higher; ×3+ streaks elevate chime pitch!
+        // Impulse-scaled pitch & volume variation + Euler's disk upward chirp + streak boost (Q10)
         var cents: Float = Float.random(in: -35...35)
-        if event.kind == .bounce {
-            cents += (event.intensity - 0.5) * 180.0
+        switch event.kind {
+        case .bounce, .rimHit, .dieCollision:
+            cents += (event.intensity - 0.5) * 150.0
+        case .coinFlutter:
+            cents += (1.0 - event.intensity) * 260.0
+        default:
+            break
         }
         if streakCount >= 3 && (event.kind == .settle || event.kind == .easterEgg6) {
             cents += Float(min(streakCount - 2, 4)) * 120.0
         }
         voice.pitch.pitch = cents
-        voice.player.volume = max(0.22, min(1.0, event.intensity))
+        voice.player.volume = max(0.20, min(1.0, 0.20 + event.intensity * 0.80))
 
         voice.player.stop()
         voice.player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)

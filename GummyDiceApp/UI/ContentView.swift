@@ -49,19 +49,15 @@ struct ContentView: View {
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
 
-            // 70° Overhead 3D Gummy Dice Stage with full-screen forgiving tap hitbox
+            // 70° Overhead 3D Gummy Dice Stage with unified Tap, Flick, and Long-Press Charge gestures
             GummyDiceRealityView(
                 controller: controller,
                 theme: activeTheme,
                 isDarkMode: isDarkMode
             )
             .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture {
-                controller.triggerRoll()
-            }
             .accessibilityLabel("Q弹果冻骰子")
-            .accessibilityHint("轻点任意位置或摇一摇设备即可开始随机时长掷骰")
+            .accessibilityHint("轻点、滑甩、长按蓄力或摇一摇设备即可掷骰")
 
             // Minimalist floating chrome
             VStack {
