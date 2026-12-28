@@ -16,26 +16,31 @@ final class GummyDiceEntityRig {
     let shellEntity: ModelEntity
     let coreEntity: ModelEntity
     var faceEntities: [Int: ModelEntity] = [:]
+    private var facePolygons2D: [Int: [CGPoint]] = [:]
 
-    let edgeLength: Float
-    let cornerRadius: Float
+    let geometry: DieGeometry
     /// Home XZ position on the dish; physics poses are relative to it.
     let homeOffset: SIMD2<Float>
-    private var faceThemeID: String?
+    private var faceContentKey: String?
 
-    init(edgeLength: Float, cornerRadius: Float, homeOffset: SIMD2<Float>, theme: DiceFlavorTheme, isDarkMode: Bool) {
-        self.edgeLength = edgeLength
-        self.cornerRadius = cornerRadius
+    init(
+        geometry: DieGeometry,
+        homeOffset: SIMD2<Float>,
+        theme: DiceFlavorTheme,
+        isDarkMode: Bool,
+        decisionFaces: [String]
+    ) {
+        self.geometry = geometry
         self.homeOffset = homeOffset
 
-        let shellMesh = MeshResource.generateBox(size: edgeLength, cornerRadius: cornerRadius)
-        let coreMesh = MeshResource.generateBox(size: edgeLength * 0.48, cornerRadius: cornerRadius * 0.48)
+        let shellMesh = Self.makeShellMesh(for: geometry)
+        let coreMesh = Self.makeCoreMesh(for: geometry)
 
         self.shellEntity = ModelEntity(mesh: shellMesh)
         self.shellEntity.name = "GummyDiceShell"
         self.shellEntity.components.set(GroundingShadowComponent(castsShadow: true))
         self.shellEntity.components.set(InputTargetComponent())
-        self.shellEntity.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(repeating: edgeLength * 1.15))]))
+        self.shellEntity.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(repeating: geometry.boundingRadius * 2.0))]))
 
         self.coreEntity = ModelEntity(mesh: coreMesh)
         self.coreEntity.name = "GummyDiceCore"
@@ -47,40 +52,142 @@ final class GummyDiceEntityRig {
         rotNode.addChild(shellEntity)
 
         buildFaceOverlays()
-        applyTheme(theme, isDarkMode: isDarkMode)
+        applyTheme(theme, isDarkMode: isDarkMode, decisionFaces: decisionFaces)
     }
 
-    private func buildFaceOverlays() {
-        // Right-handed basis where u × v == n, matching RoundedCubeMath (+Y=1, -Y=6, +X=2, -X=5, +Z=3, -Z=4)
-        let bases: [(face: Int, n: SIMD3<Float>, u: SIMD3<Float>, v: SIMD3<Float>)] = [
-            (1, [0, 1, 0], [1, 0, 0], [0, 0, -1]),
-            (6, [0, -1, 0], [1, 0, 0], [0, 0, 1]),
-            (2, [1, 0, 0], [0, 0, -1], [0, 1, 0]),
-            (5, [-1, 0, 0], [0, 0, 1], [0, 1, 0]),
-            (3, [0, 0, 1], [1, 0, 0], [0, 1, 0]),
-            (4, [0, 0, -1], [-1, 0, 0], [0, 1, 0]),
-        ]
-        let planeSize = edgeLength * 0.76
-        let half = edgeLength * 0.5
-        let planeMesh = MeshResource.generatePlane(width: planeSize, height: planeSize)
+    private static func makeShellMesh(for geometry: DieGeometry) -> MeshResource {
+        let s = geometry.size
+        switch geometry.kind {
+        case .pips, .decision:
+            return MeshResource.generateBox(size: s, cornerRadius: geometry.roundingRadius)
+        case .coin:
+            return MeshResource.generateCylinder(height: 0.14 * s, radius: 0.6 * s)
+        case .d4, .d8, .d12, .d20:
+            var positions: [SIMD3<Float>] = []
+            var normals: [SIMD3<Float>] = []
+            var uvs: [SIMD2<Float>] = []
+            var indices: [UInt32] = []
+            for face in geometry.faces {
+                guard face.polygon.count >= 3, let firstCorner = face.polygon.first else { continue }
+                let n = simd_normalize(face.normal)
+                let vAxis = simd_normalize(firstCorner - face.center)
+                let uAxis = simd_normalize(simd_cross(vAxis, n))
+                let halfSpan = max(simd_length(firstCorner - face.center), 1e-5)
 
-        for b in bases {
-            let entity = ModelEntity(mesh: planeMesh)
-            let basis = simd_float3x3(columns: (b.u, b.v, b.n))
-            entity.orientation = simd_quatf(basis)
-            entity.position = b.n * (half + 0.00045)
-            rotNode.addChild(entity)
-            faceEntities[b.face] = entity
+                let baseIndex = UInt32(positions.count)
+                for p in face.polygon {
+                    positions.append(p)
+                    normals.append(n)
+                    let d = p - face.center
+                    let u = 0.5 + 0.5 * (simd_dot(d, uAxis) / halfSpan)
+                    let v = 0.5 + 0.5 * (simd_dot(d, vAxis) / halfSpan)
+                    uvs.append(SIMD2<Float>(u, v))
+                }
+                for i in 1..<(face.polygon.count - 1) {
+                    indices.append(baseIndex)
+                    indices.append(baseIndex + UInt32(i))
+                    indices.append(baseIndex + UInt32(i + 1))
+                }
+            }
+            var descriptor = MeshDescriptor(name: "die_\(geometry.kind.rawValue)")
+            descriptor.positions = MeshBuffers.Positions(positions)
+            descriptor.normals = MeshBuffers.Normals(normals)
+            descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+            descriptor.primitives = .triangles(indices)
+            return (try? MeshResource.generate(from: [descriptor]))
+                ?? MeshResource.generateSphere(radius: 0.8 * geometry.visualCircumradius)
         }
     }
 
-    func applyTheme(_ theme: DiceFlavorTheme, isDarkMode: Bool, coreBoost: Float = 0) {
+    private static func makeCoreMesh(for geometry: DieGeometry) -> MeshResource {
+        let s = geometry.size
+        switch geometry.kind {
+        case .pips, .decision:
+            return MeshResource.generateBox(size: s * 0.48, cornerRadius: geometry.roundingRadius * 0.48)
+        case .coin:
+            return MeshResource.generateCylinder(height: 0.05 * s, radius: 0.3 * s)
+        case .d4, .d8, .d12, .d20:
+            return MeshResource.generateSphere(radius: 0.35 * geometry.visualCircumradius)
+        }
+    }
+
+    private func buildFaceOverlays() {
+        let s = geometry.size
+        switch geometry.kind {
+        case .pips, .decision:
+            // Right-handed basis where u × v == n, matching RoundedCubeMath (+Y=1, -Y=6, +X=2, -X=5, +Z=3, -Z=4)
+            let bases: [(face: Int, n: SIMD3<Float>, u: SIMD3<Float>, v: SIMD3<Float>)] = [
+                (1, [0, 1, 0], [1, 0, 0], [0, 0, -1]),
+                (6, [0, -1, 0], [1, 0, 0], [0, 0, 1]),
+                (2, [1, 0, 0], [0, 0, -1], [0, 1, 0]),
+                (5, [-1, 0, 0], [0, 0, 1], [0, 1, 0]),
+                (3, [0, 0, 1], [1, 0, 0], [0, 1, 0]),
+                (4, [0, 0, -1], [-1, 0, 0], [0, 1, 0]),
+            ]
+            let planeSize = s * 0.76
+            let half = s * 0.5
+            let planeMesh = MeshResource.generatePlane(width: planeSize, height: planeSize)
+            for b in bases {
+                let entity = ModelEntity(mesh: planeMesh)
+                let basis = simd_float3x3(columns: (b.u, b.v, b.n))
+                entity.orientation = simd_quatf(basis)
+                entity.position = b.n * (half + 0.00045)
+                rotNode.addChild(entity)
+                faceEntities[b.face] = entity
+            }
+
+        case .coin:
+            let discSize = 1.12 * s
+            let halfHeight = 0.07 * s
+            let discMesh = MeshResource.generatePlane(width: discSize, height: discSize)
+            let caps: [(face: Int, n: SIMD3<Float>, u: SIMD3<Float>, v: SIMD3<Float>)] = [
+                (1, [0, 1, 0], [1, 0, 0], [0, 0, -1]),
+                (2, [0, -1, 0], [-1, 0, 0], [0, 0, -1]),
+            ]
+            for cap in caps {
+                let entity = ModelEntity(mesh: discMesh)
+                let basis = simd_float3x3(columns: (cap.u, cap.v, cap.n))
+                entity.orientation = simd_quatf(basis)
+                entity.position = cap.n * (halfHeight + 0.00045)
+                rotNode.addChild(entity)
+                faceEntities[cap.face] = entity
+            }
+
+        case .d4, .d8, .d12, .d20:
+            for face in geometry.faces {
+                guard let firstCorner = face.polygon.first else { continue }
+                let n = simd_normalize(face.normal)
+                let v = simd_normalize(firstCorner - face.center)
+                let u = simd_normalize(simd_cross(v, n))
+                let halfSpan = simd_length(firstCorner - face.center)
+                let planeSize = 2.0 * halfSpan
+                let planeMesh = MeshResource.generatePlane(width: planeSize, height: planeSize)
+                let entity = ModelEntity(mesh: planeMesh)
+                let basis = simd_float3x3(columns: (u, v, n))
+                entity.orientation = simd_quatf(basis)
+                entity.position = face.center + n * 0.00045
+                rotNode.addChild(entity)
+                faceEntities[face.value] = entity
+
+                // Map polygon corners into 512x512 UIKit coordinates (+u -> +x, +v -> -y)
+                let mid: CGFloat = 256.0
+                facePolygons2D[face.value] = face.polygon.map { p in
+                    let delta = p - face.center
+                    let nx = CGFloat(simd_dot(delta, u) / max(halfSpan, 1e-5))
+                    let ny = CGFloat(simd_dot(delta, v) / max(halfSpan, 1e-5))
+                    return CGPoint(x: mid + nx * mid, y: mid - ny * mid)
+                }
+            }
+        }
+    }
+
+    func applyTheme(_ theme: DiceFlavorTheme, isDarkMode: Bool, coreBoost: Float = 0, decisionFaces: [String] = DecisionFacePreset.foodFaces) {
         var shellMat = PhysicallyBasedMaterial()
         shellMat.metallic = .init(floatLiteral: 0.0)
         shellMat.blending = .opaque
 
-        if theme.materialKind == .wood {
-            // Handcrafted beeswax-rubbed maple wood: organic grain texture + warm satin luster
+        switch theme.materialKind {
+        case .wood:
             if let grainTex = try? KawaiiFaceTextureFactory.makeWoodGrainTexture() {
                 shellMat.baseColor = .init(tint: .white, texture: .init(grainTex))
             } else {
@@ -91,8 +198,8 @@ final class GummyDiceEntityRig {
             shellMat.clearcoatRoughness = .init(floatLiteral: 0.32)
             shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
             shellMat.emissiveIntensity = (isDarkMode ? 0.18 : 0.10) + coreBoost * 0.25
-        } else {
-            // Glossy milky-candy gummy shell: pure luminous pastel color + high-gloss clearcoat
+
+        case .gummy:
             shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
             shellMat.roughness = .init(floatLiteral: 0.14)
             shellMat.clearcoat = .init(floatLiteral: 1.0)
@@ -100,20 +207,98 @@ final class GummyDiceEntityRig {
             shellMat.sheen = .init(tint: .white)
             shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
             shellMat.emissiveIntensity = (isDarkMode ? 0.42 : 0.36) + coreBoost * 0.45
+
+        case .porcelain:
+            shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
+            shellMat.roughness = .init(floatLiteral: 0.08)
+            shellMat.clearcoat = .init(floatLiteral: 1.0)
+            shellMat.clearcoatRoughness = .init(floatLiteral: 0.02)
+            shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
+            shellMat.emissiveIntensity = (isDarkMode ? 0.10 : 0.04) + coreBoost * 0.20
+
+        case .glass:
+            shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
+            shellMat.roughness = .init(floatLiteral: 0.05)
+            shellMat.clearcoat = .init(floatLiteral: 1.0)
+            shellMat.clearcoatRoughness = .init(floatLiteral: 0.02)
+            shellMat.blending = .transparent(opacity: .init(floatLiteral: 0.68))
+            shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
+            shellMat.emissiveIntensity = 0.25 + coreBoost * 0.30
+
+        case .metal:
+            shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
+            shellMat.metallic = .init(floatLiteral: 0.85)
+            shellMat.roughness = .init(floatLiteral: 0.28)
+            shellMat.clearcoat = .init(floatLiteral: 0.30)
+            shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
+            shellMat.emissiveIntensity = 0.12 + coreBoost * 0.25
         }
         shellEntity.model?.materials = [shellMat]
 
-        // Inner core hidden under opaque shell so zero hard box silhouettes compete with pips
-        coreEntity.isEnabled = false
+        if theme.materialKind == .glass {
+            var coreMat = PhysicallyBasedMaterial()
+            coreMat.baseColor = .init(tint: theme.innerCoreColor.uiColor)
+            coreMat.roughness = .init(floatLiteral: 0.20)
+            coreMat.emissiveColor = .init(color: theme.innerCoreColor.uiColor)
+            coreMat.emissiveIntensity = 0.80 + coreBoost
+            coreEntity.model?.materials = [coreMat]
+            coreEntity.isEnabled = true
+        } else {
+            coreEntity.isEnabled = false
+        }
 
-        // Face textures depend only on the theme; skip rebuilding them on appearance or glow updates
-        guard faceThemeID != theme.id else { return }
-        faceThemeID = theme.id
+        let newContentKey = "\(theme.id)|\(geometry.kind.rawValue)|\(decisionFaces.joined(separator: "|"))"
+        guard faceContentKey != newContentKey else { return }
+        faceContentKey = newContentKey
 
-        // Kawaii Face Pips textures (strict back-face culling so opposite faces never bleed through)
-        for face in 1...6 {
-            guard let faceEntity = faceEntities[face] else { continue }
-            if let tex = try? KawaiiFaceTextureFactory.makeTexture(face: face, theme: theme) {
+        for face in geometry.faces {
+            guard let faceEntity = faceEntities[face.value] else { continue }
+            let texture: TextureResource?
+            switch geometry.kind {
+            case .pips:
+                texture = try? KawaiiFaceTextureFactory.makeTexture(face: face.value, theme: theme)
+            case .decision:
+                let idx = max(0, min(decisionFaces.count - 1, face.value - 1))
+                let text = idx < decisionFaces.count ? decisionFaces[idx] : "?"
+                let key = "label_\(theme.id)_\(geometry.kind.rawValue)_\(face.value)_\(text)"
+                texture = try? KawaiiFaceTextureFactory.makeLabelTexture(
+                    key: key,
+                    text: text,
+                    kind: .decision,
+                    theme: theme
+                )
+            case .coin:
+                let text = (face.value == 1) ? "正" : "反"
+                let key = "label_\(theme.id)_\(geometry.kind.rawValue)_\(face.value)_\(text)"
+                texture = try? KawaiiFaceTextureFactory.makeLabelTexture(
+                    key: key,
+                    text: text,
+                    kind: .coin,
+                    theme: theme
+                )
+            case .d4:
+                let corners = face.cornerLabels.map(String.init)
+                let joined = corners.joined(separator: "-")
+                let key = "label_\(theme.id)_\(geometry.kind.rawValue)_\(face.value)_\(joined)"
+                texture = try? KawaiiFaceTextureFactory.makeLabelTexture(
+                    key: key,
+                    text: "\(face.value)",
+                    cornerTexts: corners,
+                    polygon2D: facePolygons2D[face.value] ?? [],
+                    kind: .d4,
+                    theme: theme
+                )
+            case .d8, .d12, .d20:
+                let text = "\(face.value)"
+                let key = "label_\(theme.id)_\(geometry.kind.rawValue)_\(face.value)_\(text)"
+                texture = try? KawaiiFaceTextureFactory.makeLabelTexture(
+                    key: key,
+                    text: text,
+                    kind: geometry.kind,
+                    theme: theme
+                )
+            }
+            if let tex = texture {
                 var mat = UnlitMaterial()
                 mat.color = .init(tint: .white, texture: .init(tex))
                 mat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
@@ -126,7 +311,7 @@ final class GummyDiceEntityRig {
 
     func applyPose(_ pose: DicePose, materialKind: DiceMaterialKind = .gummy) {
         rootXZ.position = SIMD3<Float>(pose.positionXZ.x + homeOffset.x, 0, pose.positionXZ.y + homeOffset.y)
-        squashPivot.scale = materialKind == .wood ? SIMD3<Float>(repeating: 1) : pose.scale
+        squashPivot.scale = (materialKind == .gummy) ? pose.scale : SIMD3<Float>(repeating: 1)
         liftNode.position = SIMD3<Float>(0, pose.elevationY, 0)
         rotNode.orientation = pose.orientation
     }
@@ -153,6 +338,8 @@ final class GummyDiceSceneController {
     var hasEverRolled: Bool = false
     var isRolling: Bool = false
     private(set) var diceCount: Int = 1
+    private(set) var dieKind: DieKind = .pips
+    private(set) var decisionFaces: [String] = DecisionFacePreset.foodFaces
 
     // One independent physics engine + entity rig per die
     private var layout = MultiDiceLayout.layout(count: 1)
@@ -274,6 +461,24 @@ final class GummyDiceSceneController {
         }
     }
 
+    func setDieKind(_ kind: DieKind) {
+        guard kind != dieKind else { return }
+        dieKind = kind
+        if isSceneBuilt {
+            rebuildDice()
+        }
+    }
+
+    func setDecisionFaces(_ faces: [String]) {
+        guard faces != decisionFaces else { return }
+        decisionFaces = faces
+        if isSceneBuilt {
+            for rig in rigs {
+                rig.applyTheme(currentTheme, isDarkMode: isDarkMode, decisionFaces: decisionFaces)
+            }
+        }
+    }
+
     func setViewportSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         let aspect = Float(size.width / size.height)
@@ -304,9 +509,12 @@ final class GummyDiceSceneController {
             rig.rootXZ.removeFromParent()
         }
         layout = MultiDiceLayout.layout(count: diceCount)
-        let initialFaces = [6, 3, 5]
+        let initialFaces = dieKind == .coin
+            ? [1, 2, 1]
+            : [dieKind.faceCount, max(1, dieKind.faceCount / 2), max(1, dieKind.faceCount - 1)]
         engines = layout.homeOffsets.indices.map { i in
             RollTrajectoryEngine(
+                kind: dieKind,
                 edgeLength: layout.edgeLength,
                 cornerRadius: layout.cornerRadius,
                 dishRadius: dishRadius,
@@ -316,11 +524,11 @@ final class GummyDiceSceneController {
         }
         rigs = zip(engines, layout.homeOffsets).map { engine, home in
             let rig = GummyDiceEntityRig(
-                edgeLength: layout.edgeLength,
-                cornerRadius: layout.cornerRadius,
+                geometry: engine.geometry,
                 homeOffset: home,
                 theme: currentTheme,
-                isDarkMode: isDarkMode
+                isDarkMode: isDarkMode,
+                decisionFaces: decisionFaces
             )
             rig.applyPose(engine.currentPose, materialKind: currentTheme.materialKind)
             diceRoot.addChild(rig.rootXZ)
@@ -336,7 +544,7 @@ final class GummyDiceSceneController {
         self.currentTheme = theme
         self.isDarkMode = isDarkMode
         for rig in rigs {
-            rig.applyTheme(theme, isDarkMode: isDarkMode, coreBoost: 0)
+            rig.applyTheme(theme, isDarkMode: isDarkMode, coreBoost: 0, decisionFaces: decisionFaces)
         }
 
         let isWood = theme.materialKind == .wood
@@ -557,7 +765,7 @@ final class GummyDiceSceneController {
                 coreFlashAge = -1
             }
             for rig in rigs {
-                rig.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: boost)
+                rig.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: boost, decisionFaces: decisionFaces)
             }
         }
 

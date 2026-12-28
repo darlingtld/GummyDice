@@ -32,31 +32,9 @@ public struct SimulatedRollResult: Sendable {
     public let finalOrientation: simd_quatf
 }
 
-/// Pure Swift 3D rigid-body impulse physics simulator for a chubby rounded cube (Minkowski sum of core box + 8 corner spheres)
+/// Pure Swift 3D rigid-body impulse physics simulator for convex rounded dice (Minkowski sum of core vertices + rounding sphere)
 /// inside a circular frosted dish (`y >= 0`, `sqrt(x² + z²) <= dishRadius`).
 public enum RigidBodyDiceSimulator {
-    /// Local face normals matching RoundedCubeMath (+Y=1, -Y=6, +X=2, -X=5, +Z=3, -Z=4).
-    private static let faceNormals: [(face: Int, normal: SIMD3<Float>)] = [
-        (1, SIMD3<Float>(0, 1, 0)),
-        (6, SIMD3<Float>(0, -1, 0)),
-        (2, SIMD3<Float>(1, 0, 0)),
-        (5, SIMD3<Float>(-1, 0, 0)),
-        (3, SIMD3<Float>(0, 0, 1)),
-        (4, SIMD3<Float>(0, 0, -1)),
-    ]
-
-    /// The 8 vertices of the inner core box `[-a, +a]^3`.
-    private static let unitCorners: [SIMD3<Float>] = [
-        SIMD3<Float>(-1, -1, -1),
-        SIMD3<Float>(-1, -1,  1),
-        SIMD3<Float>(-1,  1, -1),
-        SIMD3<Float>(-1,  1,  1),
-        SIMD3<Float>( 1, -1, -1),
-        SIMD3<Float>( 1, -1,  1),
-        SIMD3<Float>( 1,  1, -1),
-        SIMD3<Float>( 1,  1,  1),
-    ]
-
     public struct ThrowParameters: Sendable {
         public var linearVelocity: SIMD3<Float>
         public var angularVelocity: SIMD3<Float>
@@ -70,49 +48,25 @@ public enum RigidBodyDiceSimulator {
         public var maxDuration: Double
     }
 
-    /// Detects which die face (1..6) is pointing most closely straight up (+Y) for a given orientation.
-    public static func topFace(for orientation: simd_quatf) -> (face: Int, alignment: Float) {
-        let rot = simd_float3x3(orientation)
-        var bestFace = 1
-        var bestDot: Float = -2.0
-        for item in faceNormals {
-            let worldN = rot * item.normal
-            if worldN.y > bestDot {
-                bestDot = worldN.y
-                bestFace = item.face
-            }
-        }
-        return (bestFace, bestDot)
-    }
-
-    /// Computes a cube-symmetry rotation `Q_sym` in the 24-element octahedral group such that
-    /// right-multiplying `q * Q_sym` relabels `desiredFace` onto `naturalFace` while keeping the exact 3D cube silhouette.
-    public static func cubeSymmetryRemap(from desiredFace: Int, to naturalFace: Int) -> simd_quatf {
-        // q_natural * n_natural == +Y  =>  (q_natural * Q_sym) * n_desired == +Y  iff  Q_sym * n_desired == n_natural
-        let qDesiredUp = RoundedCubeMath.targetFaceUpQuaternion(face: desiredFace)
-        let qNaturalUp = RoundedCubeMath.targetFaceUpQuaternion(face: naturalFace)
-        // qNaturalUp.inverse * qDesiredUp maps local desiredFace normal to local naturalFace normal!
-        return qNaturalUp.inverse * qDesiredUp
-    }
-
     /// Runs a real 120Hz Newtonian rigid-body impulse simulation from exact `(startPosition, startOrientation)`.
     /// Pass `recordTrace: false` during fast throw-candidate probing to avoid array allocations.
     public static func simulate(
         startPosition: SIMD3<Float>,
         startOrientation: simd_quatf,
-        edgeLength: Float,
-        cornerRadius: Float,
+        geometry: DieGeometry,
         dishRadius: Float,
         params: ThrowParameters,
         recordTrace: Bool = true
     ) -> SimulatedRollResult {
         let dt: Float = 1.0 / 120.0
         let gravity: Float = 9.81
+        let edgeLength = geometry.size
+        let cornerRadius = geometry.roundingRadius
+        let isCube = geometry.kind.isCube
         let coreHalf = max(0.001, edgeLength * 0.5 - cornerRadius)
 
-        // Solid cube isotropic inertia tensor: I = (1/6) * m * s^2 (m = 1.0)
         let invMass: Float = 1.0
-        let invInertia: Float = 6.0 / (edgeLength * edgeLength)
+        let invInertia: Float = geometry.invInertia
 
         var p = startPosition
         var q = simd_normalize(startOrientation)
@@ -120,7 +74,7 @@ public enum RigidBodyDiceSimulator {
         var w = params.angularVelocity
 
         // Ensure starting height doesn't penetrate tabletop
-        let initSupport = RoundedCubeMath.supportHeight(orientation: q, edgeLength: edgeLength, cornerRadius: cornerRadius)
+        let initSupport = geometry.supportHeight(orientation: q)
         if p.y < initSupport { p.y = initSupport }
 
         // Subtle high-durometer silicone micro-cushion on hard impacts only (no exaggerated cartoon wobble)
@@ -150,6 +104,7 @@ public enum RigidBodyDiceSimulator {
         var settledCounter = 0
         var currentTime: Double = 0
         var integratedRadians: Float = 0
+        var worldVerts = isCube ? [] : Array(repeating: SIMD3<Float>.zero, count: geometry.coreVertices.count)
 
         for stepIdx in 1...maxSteps {
             currentTime = Double(stepIdx) * Double(dt)
@@ -179,7 +134,7 @@ public enum RigidBodyDiceSimulator {
             let ry = rot.columns.1 * coreHalf
             let rz = rot.columns.2 * coreHalf
 
-            // Unrolled 8 world-space inner-box corner offsets (zero heap allocation!)
+            // Unrolled 8 world-space inner-box corner offsets for D6 (exact legacy path, zero heap allocation)
             let d0 = -rx - ry - rz
             let d1 = -rx - ry + rz
             let d2 = -rx + ry - rz
@@ -189,10 +144,23 @@ public enum RigidBodyDiceSimulator {
             let d6 =  rx + ry - rz
             let d7 =  rx + ry + rz
 
+            var minVertY: Float = .greatestFiniteMagnitude
+            let stepSupportOffset: Float
+            if isCube {
+                stepSupportOffset = abs(rx.y) + abs(ry.y) + abs(rz.y)
+            } else {
+                for i in 0..<geometry.coreVertices.count {
+                    let d = rot * geometry.coreVertices[i]
+                    worldVerts[i] = d
+                    if d.y < minVertY { minVertY = d.y }
+                }
+                stepSupportOffset = -minVertY
+            }
+
             for iter in 0..<3 {
                 // Symmetric Contact-Manifold floor solver:
-                // 1 corner -> full corner torque; 2 corners -> exact edge torque; 4 corners -> zero phantom rocking!
-                if p.y - (abs(rx.y) + abs(ry.y) + abs(rz.y) + cornerRadius) < 0 {
+                // 1 corner -> full corner torque; 2 corners -> exact edge torque; flat face -> zero phantom rocking!
+                if p.y - (stepSupportOffset + cornerRadius) < 0 {
                     touchingTable = true
                     var contactSum = SIMD3<Float>.zero
                     var maxPen: Float = 0
@@ -206,8 +174,14 @@ public enum RigidBodyDiceSimulator {
                         if pen > maxPen { maxPen = pen }
                         count += 1
                     }
-                    accumFloor(d0); accumFloor(d1); accumFloor(d2); accumFloor(d3)
-                    accumFloor(d4); accumFloor(d5); accumFloor(d6); accumFloor(d7)
+                    if isCube {
+                        accumFloor(d0); accumFloor(d1); accumFloor(d2); accumFloor(d3)
+                        accumFloor(d4); accumFloor(d5); accumFloor(d6); accumFloor(d7)
+                    } else {
+                        for d in worldVerts {
+                            accumFloor(d)
+                        }
+                    }
 
                     if count > 0 {
                         let arm = contactSum / count
@@ -273,31 +247,53 @@ public enum RigidBodyDiceSimulator {
                             }
                         }
                     }
-                    solveWall(d0); solveWall(d1); solveWall(d2); solveWall(d3)
-                    solveWall(d4); solveWall(d5); solveWall(d6); solveWall(d7)
+                    if isCube {
+                        solveWall(d0); solveWall(d1); solveWall(d2); solveWall(d3)
+                        solveWall(d4); solveWall(d5); solveWall(d6); solveWall(d7)
+                    } else {
+                        for d in worldVerts {
+                            solveWall(d)
+                        }
+                    }
                 }
             }
 
             // 3. Hard geometric support clamp + exact gravity tipping torque around lowest support corner/edge!
             // Without explicit support torque, clamping `p.y = supportY` would suppress penetration-based tipping and leave a 4° tilt hanging.
-            let supportY = (abs(rx.y) + abs(ry.y) + abs(rz.y)) + cornerRadius
+            let supportY = stepSupportOffset + cornerRadius
             if p.y <= supportY + 0.0003 {
                 touchingTable = true
                 p.y = supportY
                 if v.y < 0 { v.y = 0 }
-                // Vector from center of mass to lowest point(s) of core box (vanishes when flat on a face!)
-                func softSign(_ y: Float) -> Float {
-                    // Smooth deadband within 2.5mm (~9° tilt) so flat-settling faces stop cleanly without micro-buzzing
-                    let s = y / 0.0025
-                    return min(max(s, -1.0), 1.0)
+                let supportArm: SIMD3<Float>
+                if isCube {
+                    // Vector from center of mass to lowest point(s) of core box (vanishes when flat on a face!)
+                    func softSign(_ y: Float) -> Float {
+                        // Smooth deadband within 2.5mm (~9° tilt) so flat-settling faces stop cleanly without micro-buzzing
+                        let s = y / 0.0025
+                        return min(max(s, -1.0), 1.0)
+                    }
+                    supportArm = -softSign(rx.y) * rx - softSign(ry.y) * ry - softSign(rz.y) * rz
+                } else {
+                    var sum = SIMD3<Float>.zero
+                    var wSum: Float = 0
+                    for d in worldVerts {
+                        let weight = max(0, 1.0 - (d.y - minVertY) / 0.0025)
+                        if weight > 0 {
+                            sum += d * weight
+                            wSum += weight
+                        }
+                    }
+                    supportArm = wSum > 0 ? (sum / wSum) : .zero
                 }
-                let supportArm = -softSign(rx.y) * rx - softSign(ry.y) * ry - softSign(rz.y) * rz
                 // Normal reaction N = (0, mg, 0) applied at `supportArm` creates torque `supportArm × (0, mg, 0)`
                 let tipTorque = simd_cross(supportArm, SIMD3<Float>(0, gravity, 0))
                 w += (invInertia * tipTorque) * dt
 
                 // Inelastic face-slap loss ONLY during final low-energy settling rock (never brakes fast mid-roll tumbling!)
-                let currentAlign = max(abs(rot.columns.0.y), max(abs(rot.columns.1.y), abs(rot.columns.2.y)))
+                let currentAlign: Float = isCube
+                    ? max(abs(rot.columns.0.y), max(abs(rot.columns.1.y), abs(rot.columns.2.y)))
+                    : geometry.restingValue(orientation: q).alignment
                 if currentAlign > 0.972 && simd_length(w) < 4.5 {
                     let slapDamp = exp(-16.0 * dt)
                     w.x *= slapDamp
@@ -353,7 +349,7 @@ public enum RigidBodyDiceSimulator {
             }
 
             // 6. Crisp flat-face static stiction & natural rest check (prevents mushy floating-point tail decay)
-            let faceCheck = topFace(for: q)
+            let faceCheck = geometry.restingValue(orientation: q)
             let linSpeed = simd_length(v)
             let angSpeed = simd_length(w)
             if touchingTable && faceCheck.alignment > 0.992 && linSpeed < 0.06 && angSpeed < 1.6 {
@@ -371,9 +367,9 @@ public enum RigidBodyDiceSimulator {
             }
         }
 
-        let landed = topFace(for: q)
-        let flatTarget = alignFlatPreservingYaw(orientation: q, face: landed.face)
-        let flatSupport = RoundedCubeMath.supportHeight(orientation: flatTarget, edgeLength: edgeLength, cornerRadius: cornerRadius)
+        let landed = geometry.restingValue(orientation: q)
+        let flatTarget = alignFlatPreservingYaw(orientation: q, value: landed.value, geometry: geometry)
+        let flatSupport = geometry.supportHeight(orientation: flatTarget)
         let finalPos = SIMD3<Float>(p.x, flatSupport, p.z)
         let finalTime = currentTime + 0.025
         if recordTrace {
@@ -391,16 +387,15 @@ public enum RigidBodyDiceSimulator {
             impacts: impacts,
             duration: finalTime,
             totalRevolutions: integratedRadians / (2.0 * .pi),
-            restingFace: landed.face,
+            restingFace: landed.value,
             finalPosition: finalPos,
             finalOrientation: flatTarget
         )
     }
 
-
     /// Removes any tiny residual tilt (<2°) at rest while keeping the die's natural resting yaw angle intact.
-    private static func alignFlatPreservingYaw(orientation q: simd_quatf, face: Int) -> simd_quatf {
-        let baseQ = RoundedCubeMath.targetFaceUpQuaternion(face: face)
+    private static func alignFlatPreservingYaw(orientation q: simd_quatf, value: Int, geometry: DieGeometry) -> simd_quatf {
+        let baseQ = geometry.restingOrientation(value: value)
         // Extract yaw twist around world +Y from q * baseQ.inverse
         let delta = q * baseQ.inverse
         let yaw = 2.0 * atan2(delta.imag.y, delta.real)

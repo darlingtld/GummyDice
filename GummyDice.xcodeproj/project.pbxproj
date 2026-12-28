@@ -10,6 +10,7 @@
 		1EFB7F114B44B0458F1031F5 /* ShakeDetectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93960E2D824796B53D11200A /* ShakeDetectorView.swift */; };
 		37CA69ED64C6C7A144264A4A /* GummyDiceSceneController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E405E9D3DB6165BF21B74223 /* GummyDiceSceneController.swift */; };
 		442526220D90A263D2A79DCC /* JellyAudioSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFB504F5690015C49A7E2410 /* JellyAudioSynthesizer.swift */; };
+		4E5D7A4F85926C5F7E1F77E1 /* DecisionFacesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A19191D5AAAFFADEF6F7173 /* DecisionFacesSheet.swift */; };
 		701301D402C67DAA458F3F9E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70C98D42235600E382F19CD /* ContentView.swift */; };
 		74B23D60E4F93B732486A0CA /* GummyDiceRealityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F539695EE507D5F21F0B2566 /* GummyDiceRealityView.swift */; };
 		87A9948BF635B7435D92FDEB /* KawaiiFaceTextureFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA7545577AFA5587C81EF59 /* KawaiiFaceTextureFactory.swift */; };
@@ -23,6 +24,7 @@
 		0EA7545577AFA5587C81EF59 /* KawaiiFaceTextureFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KawaiiFaceTextureFactory.swift; sourceTree = "<group>"; };
 		193DC20AFDA4D9121B772921 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		5168051D945A6A22BB46690F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7A19191D5AAAFFADEF6F7173 /* DecisionFacesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionFacesSheet.swift; sourceTree = "<group>"; };
 		87D00613A66F2404B1091C1E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		93960E2D824796B53D11200A /* ShakeDetectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetectorView.swift; sourceTree = "<group>"; };
 		AB6F445FFDD38B1F8F9B2B5A /* GummyDiceEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GummyDiceEngine; path = Packages/GummyDiceEngine; sourceTree = SOURCE_ROOT; };
@@ -88,6 +90,7 @@
 			isa = PBXGroup;
 			children = (
 				C70C98D42235600E382F19CD /* ContentView.swift */,
+				7A19191D5AAAFFADEF6F7173 /* DecisionFacesSheet.swift */,
 				93960E2D824796B53D11200A /* ShakeDetectorView.swift */,
 			);
 			path = UI;
@@ -198,6 +201,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				701301D402C67DAA458F3F9E /* ContentView.swift in Sources */,
+				4E5D7A4F85926C5F7E1F77E1 /* DecisionFacesSheet.swift in Sources */,
 				9C626ADCF0BA930EE3567B3E /* GummyDiceApp.swift in Sources */,
 				74B23D60E4F93B732486A0CA /* GummyDiceRealityView.swift in Sources */,
 				37CA69ED64C6C7A144264A4A /* GummyDiceSceneController.swift in Sources */,

@@ -3,8 +3,26 @@ import GummyDiceEngine
 import RealityKit
 import UIKit
 
-/// Generates crisp 512x512 Kawaii Face Pips textures for all 6 faces of a gummy die.
+/// Generates crisp 512x512 pip, numeral, coin, and decision textures for every material style and die kind.
 enum KawaiiFaceTextureFactory {
+    enum FaceStyle {
+        case kawaii
+        case carved
+        case porcelain
+        case frosted
+        case enamel
+
+        init(materialKind: DiceMaterialKind) {
+            switch materialKind {
+            case .gummy: self = .kawaii
+            case .wood: self = .carved
+            case .porcelain: self = .porcelain
+            case .glass: self = .frosted
+            case .metal: self = .enamel
+            }
+        }
+    }
+
     private static let pipLayouts: [Int: [(CGFloat, CGFloat)]] = [
         1: [(0, 0)],
         2: [(-0.48, -0.48), (0.48, 0.48)],
@@ -122,15 +140,17 @@ enum KawaiiFaceTextureFactory {
     static func renderFaceCGImage(face: Int, theme: DiceFlavorTheme, pixelSize: Int = 512) -> CGImage {
         let size = CGSize(width: pixelSize, height: pixelSize)
         let renderer = UIGraphicsImageRenderer(size: size)
+        let style = FaceStyle(materialKind: theme.materialKind)
         let uiImage = renderer.image { ctx in
             let gc = ctx.cgContext
             let s = CGFloat(pixelSize)
             let mid = s * 0.5
             gc.clear(CGRect(origin: .zero, size: size))
 
-            let isWood = theme.materialKind == .wood
-            let primary = isWood ? theme.pipPrimaryColor.uiColor : theme.pipPrimaryColor.darker(by: 0.18).uiColor
-            let accent = isWood ? theme.pipAccentColor.uiColor : theme.pipAccentColor.darker(by: 0.14).uiColor
+            let isWood = style == .carved
+            let isKawaiiOrCarved = (style == .kawaii || style == .carved)
+            let primary = style == .kawaii ? theme.pipPrimaryColor.darker(by: 0.18).uiColor : theme.pipPrimaryColor.uiColor
+            let accent = style == .kawaii ? theme.pipAccentColor.darker(by: 0.14).uiColor : theme.pipAccentColor.uiColor
             let halo = UIColor.white.withAlphaComponent(0.72)
             let blush = isWood
                 ? UIColor(red: 0.88, green: 0.42, blue: 0.30, alpha: 0.42)
@@ -138,7 +158,8 @@ enum KawaiiFaceTextureFactory {
             let shine = UIColor.white.withAlphaComponent(0.90)
 
             func drawPip(center: CGPoint, radius r: CGFloat, fill: UIColor) {
-                if isWood {
+                switch style {
+                case .carved:
                     // Carved recessed wooden dimple: sunlit bottom-right wood bevel + top-left inner shadow + satin lacquer fill
                     let rimR = r * 1.13
                     gc.setFillColor(UIColor(red: 1.0, green: 0.94, blue: 0.82, alpha: 0.62).cgColor)
@@ -150,10 +171,10 @@ enum KawaiiFaceTextureFactory {
                     gc.setFillColor(fill.cgColor)
                     gc.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
 
-                    // Soft warm satin wood-lacquer sheen crescent at bottom-right of the carved bowl
                     gc.setFillColor(UIColor(red: 1.0, green: 0.92, blue: 0.80, alpha: 0.26).cgColor)
                     gc.fillEllipse(in: CGRect(x: center.x + r * 0.08, y: center.y + r * 0.12, width: r * 0.48, height: r * 0.34))
-                } else {
+
+                case .kawaii:
                     let haloR = r * 1.14
                     gc.setFillColor(halo.cgColor)
                     gc.fillEllipse(in: CGRect(x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2))
@@ -161,7 +182,63 @@ enum KawaiiFaceTextureFactory {
                     gc.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
                     gc.setFillColor(shine.cgColor)
                     gc.fillEllipse(in: CGRect(x: center.x - r * 0.48, y: center.y - r * 0.48, width: r * 0.46, height: r * 0.46))
+
+                case .porcelain:
+                    // Glazed bone-china dot with darker recessed inner ring and porcelain highlight
+                    gc.setFillColor(fill.cgColor)
+                    gc.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                    gc.setStrokeColor(UIColor.black.withAlphaComponent(0.22).cgColor)
+                    gc.setLineWidth(max(2.0, r * 0.13))
+                    let innerR = r * 0.82
+                    gc.strokeEllipse(in: CGRect(x: center.x - innerR, y: center.y - innerR, width: innerR * 2, height: innerR * 2))
+                    gc.setFillColor(UIColor.white.withAlphaComponent(0.55).cgColor)
+                    gc.fillEllipse(in: CGRect(x: center.x - r * 0.44, y: center.y - r * 0.46, width: r * 0.38, height: r * 0.28))
+
+                case .frosted:
+                    // Etched white crystal dimple with accent rim ring
+                    gc.setFillColor(UIColor.white.withAlphaComponent(0.92).cgColor)
+                    gc.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                    gc.setStrokeColor(accent.withAlphaComponent(0.85).cgColor)
+                    gc.setLineWidth(max(2.0, s * 0.008))
+                    gc.strokeEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+
+                case .enamel:
+                    // Recessed enamel pip framed by a gold brass rim ring (#F3D27A)
+                    let rimR = r * 1.12
+                    gc.setFillColor(RGBColor(hex: 0xF3D27A).uiColor.cgColor)
+                    gc.fillEllipse(in: CGRect(x: center.x - rimR, y: center.y - rimR, width: rimR * 2, height: rimR * 2))
+                    gc.setFillColor(fill.cgColor)
+                    gc.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                    gc.setFillColor(UIColor.white.withAlphaComponent(0.22).cgColor)
+                    gc.fillEllipse(in: CGRect(x: center.x - r * 0.42, y: center.y - r * 0.45, width: r * 0.38, height: r * 0.26))
                 }
+            }
+
+            if !isKawaiiOrCarved {
+                let dotColor: UIColor
+                switch style {
+                case .porcelain:
+                    dotColor = (face == 1 || face == 4) ? accent : primary
+                case .frosted:
+                    dotColor = UIColor.white.withAlphaComponent(0.92)
+                case .enamel:
+                    dotColor = (face == 1) ? accent : primary
+                default:
+                    dotColor = primary
+                }
+
+                if face == 1 {
+                    let dotR = (style == .porcelain) ? s * 0.19 : s * 0.175
+                    drawPip(center: CGPoint(x: mid, y: mid), radius: dotR, fill: dotColor)
+                } else {
+                    let r = (face == 6) ? s * 0.098 : s * 0.106
+                    for (ux, vy) in pipLayouts[face] ?? [] {
+                        let px = mid + ux * s * 0.54
+                        let py = mid + vy * s * 0.54
+                        drawPip(center: CGPoint(x: px, y: py), radius: r, fill: dotColor)
+                    }
+                }
+                return
             }
 
             if face == 1 {
@@ -237,6 +314,202 @@ enum KawaiiFaceTextureFactory {
                     gc.setFillColor(blush.cgColor)
                     gc.fillEllipse(in: CGRect(x: s * 0.13, y: s * 0.465, width: s * 0.11, height: s * 0.064))
                     gc.fillEllipse(in: CGRect(x: s * 0.76, y: s * 0.465, width: s * 0.11, height: s * 0.064))
+                }
+            }
+        }
+        return uiImage.cgImage!
+    }
+
+    /// Generates and caches a 512x512 face label texture for decision D6, coin D2, and D4/D8/D12/D20 numerals.
+    @MainActor
+    static func makeLabelTexture(
+        key: String,
+        text: String,
+        cornerTexts: [String] = [],
+        polygon2D: [CGPoint] = [],
+        kind: DieKind,
+        theme: DiceFlavorTheme
+    ) throws -> TextureResource {
+        if let cached = faceTextureCache[key] {
+            return cached
+        }
+        let cgImage = renderLabelCGImage(
+            text: text,
+            cornerTexts: cornerTexts,
+            polygon2D: polygon2D,
+            kind: kind,
+            theme: theme
+        )
+        let tex = try TextureResource(image: cgImage, withName: key, options: .init(semantic: .color))
+        faceTextureCache[key] = tex
+        return tex
+    }
+
+    static func renderLabelCGImage(
+        text: String,
+        cornerTexts: [String] = [],
+        polygon2D: [CGPoint] = [],
+        kind: DieKind,
+        theme: DiceFlavorTheme,
+        pixelSize: Int = 512
+    ) -> CGImage {
+        let size = CGSize(width: pixelSize, height: pixelSize)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let style = FaceStyle(materialKind: theme.materialKind)
+
+        let textColor: UIColor
+        let strokeColor: UIColor?
+        switch style {
+        case .kawaii:
+            textColor = theme.pipAccentColor.darker(by: 0.14).uiColor
+            strokeColor = UIColor.white.withAlphaComponent(0.75)
+        case .frosted:
+            textColor = UIColor.white.withAlphaComponent(0.95)
+            strokeColor = theme.pipAccentColor.uiColor
+        case .carved, .porcelain, .enamel:
+            textColor = theme.pipPrimaryColor.uiColor
+            strokeColor = (style == .enamel) ? RGBColor(hex: 0xF3D27A).uiColor.withAlphaComponent(0.65) : nil
+        }
+
+        func makeFont(size fontSize: CGFloat) -> UIFont {
+            let design: UIFontDescriptor.SystemDesign = (style == .kawaii || style == .frosted) ? .rounded : .serif
+            let weight: UIFont.Weight = (style == .kawaii || style == .frosted) ? .heavy : .bold
+            let base = UIFont.systemFont(ofSize: fontSize, weight: weight)
+            if let desc = base.fontDescriptor.withDesign(design) {
+                return UIFont(descriptor: desc, size: fontSize)
+            }
+            return base
+        }
+
+        func drawStyledText(_ string: String, font: UIFont, center: CGPoint, gc: CGContext) -> CGSize {
+            let fillAttrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: textColor,
+            ]
+            let measured = (string as NSString).size(withAttributes: fillAttrs)
+            let rect = CGRect(
+                x: center.x - measured.width * 0.5,
+                y: center.y - measured.height * 0.5,
+                width: measured.width,
+                height: measured.height
+            )
+            if let sc = strokeColor {
+                let strokeAttrs: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .strokeColor: sc,
+                    .strokeWidth: style == .frosted ? 6.0 : 4.5,
+                ]
+                (string as NSString).draw(in: rect, withAttributes: strokeAttrs)
+            }
+            (string as NSString).draw(in: rect, withAttributes: fillAttrs)
+            return measured
+        }
+
+        let uiImage = renderer.image { ctx in
+            let gc = ctx.cgContext
+            let s = CGFloat(pixelSize)
+            let mid = s * 0.5
+            gc.clear(CGRect(origin: .zero, size: size))
+
+            switch kind {
+            case .d4:
+                let font = makeFont(size: s * 0.21)
+                for (idx, label) in cornerTexts.enumerated() where idx < polygon2D.count {
+                    let corner = polygon2D[idx]
+                    let px = mid + (corner.x - mid) * 0.58
+                    let py = mid + (corner.y - mid) * 0.58
+                    let angle = atan2(corner.y - mid, corner.x - mid) + .pi * 0.5
+                    gc.saveGState()
+                    gc.translateBy(x: px, y: py)
+                    gc.rotate(by: angle)
+                    _ = drawStyledText(label, font: font, center: .zero, gc: gc)
+                    gc.restoreGState()
+                }
+
+            case .coin:
+                let ringR = s * 0.44
+                let accentStroke = (style == .frosted) ? UIColor.white.withAlphaComponent(0.88) : textColor.withAlphaComponent(0.80)
+                gc.setStrokeColor(accentStroke.cgColor)
+                gc.setLineWidth(s * 0.022)
+                gc.strokeEllipse(in: CGRect(x: mid - ringR, y: mid - ringR, width: ringR * 2, height: ringR * 2))
+
+                // Subtle inner decorative ring
+                let innerR = s * 0.39
+                gc.setLineWidth(s * 0.008)
+                gc.setStrokeColor(accentStroke.withAlphaComponent(0.45).cgColor)
+                gc.strokeEllipse(in: CGRect(x: mid - innerR, y: mid - innerR, width: innerR * 2, height: innerR * 2))
+
+                if text == "正" {
+                    // 8 short sun rays around the inner ring
+                    gc.setStrokeColor(accentStroke.withAlphaComponent(0.75).cgColor)
+                    gc.setLineWidth(s * 0.016)
+                    gc.setLineCap(.round)
+                    for i in 0..<8 {
+                        let a = CGFloat(i) * (.pi / 4.0)
+                        let r0 = s * 0.30
+                        let r1 = s * 0.365
+                        gc.move(to: CGPoint(x: mid + cos(a) * r0, y: mid + sin(a) * r0))
+                        gc.addLine(to: CGPoint(x: mid + cos(a) * r1, y: mid + sin(a) * r1))
+                    }
+                    gc.strokePath()
+                } else {
+                    // Crescent emblem above the 反 glyph
+                    let moonCenter = CGPoint(x: mid, y: s * 0.215)
+                    let moonR = s * 0.068
+                    let moonPath = UIBezierPath(arcCenter: moonCenter, radius: moonR, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+                    gc.saveGState()
+                    gc.addPath(moonPath.cgPath)
+                    gc.clip()
+                    gc.setFillColor(accentStroke.withAlphaComponent(0.85).cgColor)
+                    gc.fill(CGRect(x: moonCenter.x - moonR, y: moonCenter.y - moonR, width: moonR * 2, height: moonR * 2))
+                    gc.setBlendMode(.clear)
+                    gc.fillEllipse(in: CGRect(x: moonCenter.x - moonR * 0.55, y: moonCenter.y - moonR * 1.15, width: moonR * 1.85, height: moonR * 1.85))
+                    gc.restoreGState()
+                }
+
+                let font = makeFont(size: s * 0.42)
+                _ = drawStyledText(text, font: font, center: CGPoint(x: mid, y: mid + (text == "正" ? 0 : s * 0.05)), gc: gc)
+
+            case .decision:
+                let display = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "?" : text
+                var fontRatio: CGFloat = 0.30
+                var chosenFont = makeFont(size: s * fontRatio)
+                while fontRatio > 0.14 {
+                    let candidate = makeFont(size: s * fontRatio)
+                    let w = (display as NSString).size(withAttributes: [.font: candidate]).width
+                    chosenFont = candidate
+                    if w <= s * 0.80 {
+                        break
+                    }
+                    fontRatio -= 0.01
+                }
+                _ = drawStyledText(display, font: chosenFont, center: CGPoint(x: mid, y: mid), gc: gc)
+
+            case .d8, .d12, .d20, .pips:
+                let isPentagon = (kind == .d12)
+                var fontRatio: CGFloat = isPentagon ? 0.42 : 0.30
+                let maxWidth: CGFloat = isPentagon ? s * 0.62 : s * 0.46
+                var chosenFont = makeFont(size: s * fontRatio)
+                while fontRatio > 0.16 {
+                    let candidate = makeFont(size: s * fontRatio)
+                    let w = (text as NSString).size(withAttributes: [.font: candidate]).width
+                    chosenFont = candidate
+                    if w <= maxWidth {
+                        break
+                    }
+                    fontRatio -= 0.01
+                }
+                let measured = drawStyledText(text, font: chosenFont, center: CGPoint(x: mid, y: mid), gc: gc)
+
+                if text == "6" || text == "9" {
+                    let barW = measured.width * 0.50
+                    let barH = s * 0.025
+                    let barY = mid + measured.height * 0.44
+                    let barRect = CGRect(x: mid - barW * 0.5, y: barY, width: barW, height: barH)
+                    let barPath = UIBezierPath(roundedRect: barRect, cornerRadius: barH * 0.5)
+                    gc.setFillColor(textColor.cgColor)
+                    gc.addPath(barPath.cgPath)
+                    gc.fillPath()
                 }
             }
         }

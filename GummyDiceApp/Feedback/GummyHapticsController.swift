@@ -61,27 +61,24 @@ final class GummyHapticsController {
         prepare()
         guard let engine else { return }
 
-        let isWood = materialKind == .wood
+        let p = Self.profile(for: materialKind)
         var hapticEvents: [CHHapticEvent] = []
         for ev in events {
             switch ev.kind {
             case .launch:
-                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: isWood ? 0.76 : 0.58))
+                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.launch))
             case .bounce:
-                // Crisp solid wood knock vs soft low-sharpness gummy thump
-                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: isWood ? 0.78 : 0.28))
+                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.bounce))
             case .teeterTick:
-                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: isWood ? 0.68 : 0.22))
+                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.teeter))
             case .flipCrest:
-                hapticEvents.append(continuous(at: ev.time, duration: isWood ? 0.09 : 0.14, intensity: ev.intensity, sharpness: isWood ? 0.48 : 0.20))
+                hapticEvents.append(continuous(at: ev.time, duration: p.flipDuration, intensity: ev.intensity, sharpness: p.flipSharpness))
             case .settle:
-                if isWood {
-                    // Crisp solid beechwood landing clack
-                    hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: 0.80))
-                } else {
-                    // Plump cushioned jelly landing
-                    hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: 0.30))
+                hapticEvents.append(transient(at: ev.time, intensity: ev.intensity, sharpness: p.settleSharpness))
+                if materialKind == .gummy {
                     hapticEvents.append(continuous(at: ev.time + 0.02, duration: 0.12, intensity: ev.intensity * 0.42, sharpness: 0.15))
+                } else if materialKind == .metal {
+                    hapticEvents.append(continuous(at: ev.time + 0.015, duration: 0.18, intensity: ev.intensity * 0.30, sharpness: 0.60))
                 }
             case .easterEgg6:
                 // Two light celebratory sparkle taps
@@ -101,6 +98,30 @@ final class GummyHapticsController {
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {
             fallbackImpact.impactOccurred(intensity: 0.5)
+        }
+    }
+
+    private struct HapticProfile {
+        let launch: Float
+        let bounce: Float
+        let teeter: Float
+        let flipDuration: Double
+        let flipSharpness: Float
+        let settleSharpness: Float
+    }
+
+    private static func profile(for materialKind: DiceMaterialKind) -> HapticProfile {
+        switch materialKind {
+        case .gummy:
+            return HapticProfile(launch: 0.58, bounce: 0.28, teeter: 0.22, flipDuration: 0.14, flipSharpness: 0.20, settleSharpness: 0.30)
+        case .wood:
+            return HapticProfile(launch: 0.76, bounce: 0.78, teeter: 0.68, flipDuration: 0.09, flipSharpness: 0.48, settleSharpness: 0.80)
+        case .porcelain:
+            return HapticProfile(launch: 0.82, bounce: 0.88, teeter: 0.80, flipDuration: 0.07, flipSharpness: 0.55, settleSharpness: 0.90)
+        case .glass:
+            return HapticProfile(launch: 0.85, bounce: 0.92, teeter: 0.86, flipDuration: 0.06, flipSharpness: 0.60, settleSharpness: 0.95)
+        case .metal:
+            return HapticProfile(launch: 0.72, bounce: 0.70, teeter: 0.66, flipDuration: 0.10, flipSharpness: 0.45, settleSharpness: 0.75)
         }
     }
 

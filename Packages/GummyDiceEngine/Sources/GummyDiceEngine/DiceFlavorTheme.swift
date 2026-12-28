@@ -20,12 +20,15 @@ public struct RGBColor: Sendable, Equatable, Hashable {
 }
 
 /// Physical surface material family of a die variety.
-public enum DiceMaterialKind: String, Sendable, Equatable, Hashable {
+public enum DiceMaterialKind: String, Sendable, Equatable, Hashable, CaseIterable {
     case gummy
     case wood
+    case porcelain
+    case glass
+    case metal
 }
 
-/// Pure data-driven flavor & material theme table (4 macaron gummy flavors + handcrafted maple wood variety).
+/// Pure data-driven flavor & material theme table (4 macaron gummy flavors + maple wood, porcelain, crystal ice, and brass).
 public struct DiceFlavorTheme: Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
@@ -133,12 +136,66 @@ public struct DiceFlavorTheme: Sendable, Equatable, Identifiable {
         darkDishColor: RGBColor(hex: 0x2F231A)
     )
 
+    public static let porcelain = DiceFlavorTheme(
+        id: "porcelain",
+        displayName: "羊脂白瓷",
+        materialKind: .porcelain,
+        swatchHex: 0xF2EEE4,
+        shellColor: RGBColor(hex: 0xF7F3EA),
+        innerCoreColor: RGBColor(hex: 0xE9E2D3),
+        pipPrimaryColor: RGBColor(hex: 0x1F3A5F),
+        pipAccentColor: RGBColor(hex: 0xC8102E),
+        lightBackgroundTop: RGBColor(hex: 0xF6F4EE),
+        lightBackgroundBottom: RGBColor(hex: 0xE7EEF0),
+        lightDishColor: RGBColor(hex: 0xE9E6DD),
+        darkBackgroundTop: RGBColor(hex: 0x15181C),
+        darkBackgroundBottom: RGBColor(hex: 0x0C0E11),
+        darkDishColor: RGBColor(hex: 0x23272D)
+    )
+
+    public static let crystalIce = DiceFlavorTheme(
+        id: "crystal_ice",
+        displayName: "冰透琉璃",
+        materialKind: .glass,
+        swatchHex: 0xA9DEFF,
+        shellColor: RGBColor(hex: 0xBFE8FF),
+        innerCoreColor: RGBColor(hex: 0x7CC8F2),
+        pipPrimaryColor: RGBColor(hex: 0x2B7FB8),
+        pipAccentColor: RGBColor(hex: 0x1662A0),
+        lightBackgroundTop: RGBColor(hex: 0xEEF8FF),
+        lightBackgroundBottom: RGBColor(hex: 0xE6F0FF),
+        lightDishColor: RGBColor(hex: 0xDCEFFB),
+        darkBackgroundTop: RGBColor(hex: 0x0E1A26),
+        darkBackgroundBottom: RGBColor(hex: 0x081018),
+        darkDishColor: RGBColor(hex: 0x16283A)
+    )
+
+    public static let brass = DiceFlavorTheme(
+        id: "brass",
+        displayName: "鎏金黄铜",
+        materialKind: .metal,
+        swatchHex: 0xD9AE55,
+        shellColor: RGBColor(hex: 0xD4A64A),
+        innerCoreColor: RGBColor(hex: 0x9C7426),
+        pipPrimaryColor: RGBColor(hex: 0x2A1A0E),
+        pipAccentColor: RGBColor(hex: 0x8E1B1B),
+        lightBackgroundTop: RGBColor(hex: 0xFBF5E6),
+        lightBackgroundBottom: RGBColor(hex: 0xF1E6CF),
+        lightDishColor: RGBColor(hex: 0xE8DCC2),
+        darkBackgroundTop: RGBColor(hex: 0x1C1710),
+        darkBackgroundBottom: RGBColor(hex: 0x110D08),
+        darkDishColor: RGBColor(hex: 0x2C2418)
+    )
+
     public static let allFlavors: [DiceFlavorTheme] = [
         .strawberry,
         .muscat,
         .peach,
         .taro,
         .mapleWood,
+        .porcelain,
+        .crystalIce,
+        .brass,
     ]
 
     public static func find(id: String) -> DiceFlavorTheme {

@@ -76,8 +76,8 @@ struct RollTrajectoryEngineTests {
 
             let out = engine.step(deltaTime: plan.duration + 0.1)
             #expect(out.settledOutcome?.face == plan.targetFace)
-            let actualTop = RigidBodyDiceSimulator.topFace(for: out.pose.orientation)
-            #expect(actualTop.face == plan.targetFace)
+            let actualTop = engine.geometry.restingValue(orientation: out.pose.orientation)
+            #expect(actualTop.value == plan.targetFace)
             #expect(actualTop.alignment > 0.999)
         }
         #expect(suspenseCount >= 3 && suspenseCount <= 25)
@@ -234,16 +234,120 @@ struct RollTrajectoryEngineTests {
                 #expect(hypot(kf.position.x, kf.position.z) <= bound)
             }
             let out = engine.step(deltaTime: plan.duration + 0.05)
-            #expect(RigidBodyDiceSimulator.topFace(for: out.pose.orientation).face == plan.targetFace)
+            #expect(engine.geometry.restingValue(orientation: out.pose.orientation).value == plan.targetFace)
         }
     }
 
-    @Test("All built-in varieties include 4 gummy flavors plus mapleWood with wood materialKind")
-    func flavorVarietiesIncludeMapleWood() {
-        #expect(DiceFlavorTheme.allFlavors.count == 5)
-        let wood = DiceFlavorTheme.find(id: "maple_wood")
-        #expect(wood.materialKind == .wood)
+    @Test("All built-in varieties include 4 gummy flavors plus wood, porcelain, crystal ice, and brass")
+    func flavorVarietiesIncludeNewMaterials() {
+        #expect(DiceFlavorTheme.allFlavors.count == 8)
         #expect(DiceFlavorTheme.strawberry.materialKind == .gummy)
+        #expect(DiceFlavorTheme.find(id: "maple_wood").materialKind == .wood)
+        #expect(DiceFlavorTheme.find(id: "porcelain").materialKind == .porcelain)
+        #expect(DiceFlavorTheme.find(id: "crystal_ice").materialKind == .glass)
+        #expect(DiceFlavorTheme.find(id: "brass").materialKind == .metal)
+    }
+
+    @Test("Every DieKind satisfies value, opposite-sum, resting orientation, and bounding radius invariants")
+    func dieGeometryInvariants() {
+        let maxCubeRadius = MultiDiceLayout.boundingRadius(edgeLength: 0.06)
+        let expectedOppositeSums: [DieKind: Int] = [
+            .pips: 7,
+            .decision: 7,
+            .coin: 3,
+            .d8: 9,
+            .d12: 13,
+            .d20: 21,
+        ]
+
+        for kind in DieKind.allCases {
+            let geo = DieGeometry.make(kind: kind, edgeLength: 0.06, cornerRadius: 0.015)
+            #expect(geo.faces.count == kind.faceCount)
+            #expect(Set(geo.faces.map(\.value)) == Set(1...kind.faceCount))
+            #expect(geo.boundingRadius <= maxCubeRadius + 1e-6)
+
+            for v in 1...kind.faceCount {
+                let q = geo.restingOrientation(value: v)
+                let resting = geo.restingValue(orientation: q)
+                #expect(resting.value == v)
+                #expect(resting.alignment > 0.999)
+            }
+
+            if let targetSum = expectedOppositeSums[kind] {
+                for face in geo.faces {
+                    let opp = geo.faces.min { simd_dot(face.normal, $0.normal) < simd_dot(face.normal, $1.normal) }!
+                    #expect(simd_dot(face.normal, opp.normal) < -0.999)
+                    #expect(face.value + opp.value == targetSum)
+                }
+            }
+        }
+    }
+
+    @Test("symmetryRemap relabels every ordered pair of faces on every DieKind")
+    func symmetryRemapAllKinds() {
+        for kind in DieKind.allCases {
+            let geo = DieGeometry.make(kind: kind, edgeLength: 0.06, cornerRadius: 0.015)
+            for a in 1...kind.faceCount {
+                for b in 1...kind.faceCount {
+                    let remap = geo.symmetryRemap(from: a, to: b)
+                    let oriented = geo.restingOrientation(value: b) * remap
+                    let result = geo.restingValue(orientation: oriented)
+                    #expect(result.value == a)
+                    #expect(result.alignment > 0.999)
+                }
+            }
+        }
+    }
+
+    @Test("Coin, D4, D8, D12, and D20 settle accurately on target faces without tabletop clipping")
+    func polyhedralAndCoinRolls() {
+        var rng = SeededGenerator(seed: 20261228)
+        for kind in [DieKind.coin, .d4, .d8, .d12, .d20] {
+            let engine = RollTrajectoryEngine(kind: kind)
+            for rollIdx in 0..<12 {
+                guard case .started(let plan, _) = engine.requestRoll(using: &rng) else {
+                    Issue.record("Roll failed for \(kind)")
+                    return
+                }
+                if rollIdx < 3 {
+                    let dt = 1.0 / 60.0
+                    var settled: SettledOutcome?
+                    while settled == nil {
+                        let out = engine.step(deltaTime: dt)
+                        #expect(out.pose.lowestPointY >= -1e-5)
+                        settled = out.settledOutcome
+                    }
+                    #expect(settled?.face == plan.targetFace)
+                } else {
+                    let out = engine.step(deltaTime: plan.duration + 0.1)
+                    #expect(out.settledOutcome?.face == plan.targetFace)
+                }
+                let actual = engine.geometry.restingValue(orientation: engine.currentPose.orientation)
+                #expect(actual.value == plan.targetFace)
+                #expect(actual.alignment > 0.996)
+            }
+        }
+    }
+
+    @Test("OutcomeMoodTier adapts to max/min faces for polyhedra and stays neutral for coin/decision")
+    func outcomeMoodRules() {
+        #expect(OutcomeMoodTier.forValue(20, kind: .d20) == .luckySix)
+        #expect(OutcomeMoodTier.forValue(1, kind: .d20) == .poutyOne)
+        #expect(OutcomeMoodTier.forValue(12, kind: .d20) == .playfulMid)
+        #expect(OutcomeMoodTier.forValue(4, kind: .d4) == .luckySix)
+        #expect(OutcomeMoodTier.forValue(1, kind: .coin) == .playfulMid)
+        #expect(OutcomeMoodTier.forValue(2, kind: .coin) == .playfulMid)
+        #expect(OutcomeMoodTier.forValue(1, kind: .decision) == .playfulMid)
+        #expect(OutcomeMoodTier.forValue(6, kind: .decision) == .playfulMid)
+    }
+
+    @Test("DecisionFacePreset pads missing lines and truncates faces longer than 6 characters")
+    func decisionFacePresetParsing() {
+        #expect(DecisionFacePreset.parseCustom("a\nb") == ["a", "b", "", "", "", ""])
+        let truncated = DecisionFacePreset.parseCustom("123456789\n火锅")
+        #expect(truncated[0] == "123456")
+        #expect(truncated[1] == "火锅")
+        #expect(truncated.count == 6)
     }
 
     @Test("Reduce Motion produces 0.45s accessible roll without suspense tail")

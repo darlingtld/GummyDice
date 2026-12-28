@@ -7,11 +7,20 @@ protocol JellySoundProvider: Sendable {
     func makeBuffer(for kind: FeedbackEvent.Kind, materialKind: DiceMaterialKind, format: AVAudioFormat) -> AVAudioPCMBuffer?
 }
 
-/// Pure Swift 48kHz procedural synthesizer supporting both soft gummy pops and crisp beechwood/marimba clacks.
+/// Pure Swift 48kHz procedural synthesizer supporting gummy, wood, porcelain, glass, and metal banks.
 struct ProceduralJellySoundProvider: JellySoundProvider {
     func makeBuffer(for kind: FeedbackEvent.Kind, materialKind: DiceMaterialKind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        if materialKind == .wood {
+        switch materialKind {
+        case .wood:
             return makeWoodBuffer(for: kind, format: format)
+        case .porcelain:
+            return makePorcelainBuffer(for: kind, format: format)
+        case .glass:
+            return makeGlassBuffer(for: kind, format: format)
+        case .metal:
+            return makeMetalBuffer(for: kind, format: format)
+        case .gummy:
+            break
         }
         let sr = format.sampleRate
         switch kind {
@@ -172,6 +181,176 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
         }
     }
 
+    private func makePorcelainBuffer(for kind: FeedbackEvent.Kind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sr = format.sampleRate
+        switch kind {
+        case .bounce:
+            return renderTone(sampleRate: sr, duration: 0.09, format: format) { t, _ in
+                let click = exp(-t * 380.0) * sin(2 * .pi * 3200.0 * t) * 0.35
+                let m1 = exp(-t * 70.0) * sin(2 * .pi * 1850.0 * t) * 0.55
+                let m2 = exp(-t * 95.0) * sin(2 * .pi * 2900.0 * t) * 0.30
+                let m3 = exp(-t * 130.0) * sin(2 * .pi * 4400.0 * t) * 0.15
+                return Float((click + m1 + m2 + m3) * 0.60)
+            }
+        case .launch:
+            return renderTone(sampleRate: sr, duration: 0.08, format: format) { t, _ in
+                let m1 = exp(-t * 60.0) * sin(2 * .pi * 1600.0 * t) * 0.60
+                let m2 = exp(-t * 90.0) * sin(2 * .pi * 2500.0 * t) * 0.30
+                return Float((m1 + m2) * 0.60)
+            }
+        case .teeterTick:
+            return renderTone(sampleRate: sr, duration: 0.05, format: format) { t, _ in
+                Float(exp(-t * 160.0) * sin(2 * .pi * 2600.0 * t) * 0.45 * 0.60)
+            }
+        case .flipCrest:
+            return renderTone(sampleRate: sr, duration: 0.12, format: format) { t, dur in
+                let p = t / dur
+                let freq = 900.0 + 500.0 * p
+                return Float(sin(2 * .pi * freq * t) * sin(p * .pi) * 0.60)
+            }
+        case .settle:
+            return renderTone(sampleRate: sr, duration: 0.14, format: format) { t, _ in
+                let click = exp(-t * 380.0) * sin(2 * .pi * 3200.0 * t) * 0.35
+                let m1 = exp(-t * 40.0) * sin(2 * .pi * 1500.0 * t) * 0.70
+                let m2 = exp(-t * 60.0) * sin(2 * .pi * 2350.0 * t) * 0.35
+                return Float((click + m1 + m2) * 0.60)
+            }
+        case .easterEgg6:
+            return renderTone(sampleRate: sr, duration: 0.50, format: format) { t, _ in
+                let notes: [(Double, Double)] = [(0.00, 783.99), (0.07, 880.00), (0.14, 1046.50), (0.21, 1174.66)]
+                var s = 0.0
+                for (start, freq) in notes where t >= start {
+                    let lt = t - start
+                    let env = exp(-lt * 9.0) * min(1.0, lt / 0.004)
+                    s += (sin(2 * .pi * freq * lt) * 0.78 + sin(2 * .pi * freq * 2.76 * lt) * 0.22) * env
+                }
+                return Float(s * 0.60 * 0.55)
+            }
+        case .easterEgg1:
+            return renderTone(sampleRate: sr, duration: 0.26, format: format) { t, _ in
+                var s = exp(-t * 40.0) * sin(2 * .pi * 1318.5 * t) * 0.70
+                if t >= 0.11 {
+                    let lt = t - 0.11
+                    s += exp(-lt * 40.0) * sin(2 * .pi * 1046.5 * lt) * 0.70
+                }
+                return Float(s * 0.60)
+            }
+        }
+    }
+
+    private func makeGlassBuffer(for kind: FeedbackEvent.Kind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sr = format.sampleRate
+        switch kind {
+        case .bounce:
+            return renderTone(sampleRate: sr, duration: 0.16, format: format) { t, _ in
+                let click = exp(-t * 500.0) * sin(2 * .pi * 7000.0 * t) * 0.20
+                let m1 = exp(-t * 30.0) * sin(2 * .pi * 2800.0 * t) * 0.50
+                let m2 = exp(-t * 45.0) * sin(2 * .pi * 4200.0 * t) * 0.30
+                let m3 = exp(-t * 70.0) * sin(2 * .pi * 6100.0 * t) * 0.15
+                return Float((click + m1 + m2 + m3) * 0.60)
+            }
+        case .launch:
+            return renderTone(sampleRate: sr, duration: 0.10, format: format) { t, _ in
+                let m1 = exp(-t * 40.0) * sin(2 * .pi * 2200.0 * t) * 0.60
+                let m2 = exp(-t * 40.0) * sin(2 * .pi * 3300.0 * t) * 0.30
+                return Float((m1 + m2) * 0.60)
+            }
+        case .teeterTick:
+            return renderTone(sampleRate: sr, duration: 0.05, format: format) { t, _ in
+                Float(exp(-t * 120.0) * sin(2 * .pi * 5200.0 * t) * 0.40 * 0.60)
+            }
+        case .flipCrest:
+            return renderTone(sampleRate: sr, duration: 0.14, format: format) { t, dur in
+                let p = t / dur
+                let freq = 1800.0 + 800.0 * p
+                return Float(sin(2 * .pi * freq * t) * sin(p * .pi) * 0.60)
+            }
+        case .settle:
+            return renderTone(sampleRate: sr, duration: 0.30, format: format) { t, _ in
+                let m1 = exp(-t * 14.0) * sin(2 * .pi * 2093.0 * t) * 0.60
+                let m2 = exp(-t * 22.0) * sin(2 * .pi * 3136.0 * t) * 0.40
+                return Float((m1 + m2) * 0.60)
+            }
+        case .easterEgg6:
+            return renderTone(sampleRate: sr, duration: 0.60, format: format) { t, _ in
+                let notes: [(Double, Double)] = [(0.00, 1046.50), (0.07, 1318.51), (0.14, 1567.98), (0.21, 2093.00)]
+                var s = 0.0
+                for (start, freq) in notes where t >= start {
+                    let lt = t - start
+                    let env = exp(-lt * 7.0) * min(1.0, lt / 0.004)
+                    s += (sin(2 * .pi * freq * lt) * 0.78 + sin(2 * .pi * freq * 2.0 * lt) * 0.22) * env
+                }
+                return Float(s * 0.60 * 0.55)
+            }
+        case .easterEgg1:
+            return renderTone(sampleRate: sr, duration: 0.30, format: format) { t, _ in
+                var s = exp(-t * 20.0) * sin(2 * .pi * 1567.98 * t) * 0.70
+                if t >= 0.12 {
+                    let lt = t - 0.12
+                    s += exp(-lt * 20.0) * sin(2 * .pi * 1174.66 * lt) * 0.70
+                }
+                return Float(s * 0.60)
+            }
+        }
+    }
+
+    private func makeMetalBuffer(for kind: FeedbackEvent.Kind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sr = format.sampleRate
+        switch kind {
+        case .bounce:
+            return renderTone(sampleRate: sr, duration: 0.22, format: format) { t, _ in
+                let click = exp(-t * 400.0) * sin(2 * .pi * 4500.0 * t) * 0.30
+                let m1 = exp(-t * 18.0) * sin(2 * .pi * 1240.0 * t) * 0.50
+                let m2 = exp(-t * 26.0) * sin(2 * .pi * 3410.0 * t) * 0.30
+                let m3 = exp(-t * 40.0) * sin(2 * .pi * 5180.0 * t) * 0.18
+                return Float((click + m1 + m2 + m3) * 0.60)
+            }
+        case .launch:
+            return renderTone(sampleRate: sr, duration: 0.15, format: format) { t, _ in
+                let m1 = exp(-t * 25.0) * sin(2 * .pi * 980.0 * t) * 0.60
+                let m2 = exp(-t * 40.0) * sin(2 * .pi * 2700.0 * t) * 0.30
+                return Float((m1 + m2) * 0.60)
+            }
+        case .teeterTick:
+            return renderTone(sampleRate: sr, duration: 0.06, format: format) { t, _ in
+                Float(exp(-t * 90.0) * sin(2 * .pi * 3100.0 * t) * 0.42 * 0.60)
+            }
+        case .flipCrest:
+            return renderTone(sampleRate: sr, duration: 0.14, format: format) { t, dur in
+                let p = t / dur
+                let freq = 700.0 + 400.0 * p
+                return Float(sin(2 * .pi * freq * t) * sin(p * .pi) * 0.60)
+            }
+        case .settle:
+            return renderTone(sampleRate: sr, duration: 0.45, format: format) { t, _ in
+                let m1 = exp(-t * 9.0) * sin(2 * .pi * 880.0 * t) * 0.60
+                let m2 = exp(-t * 15.0) * sin(2 * .pi * 2420.0 * t) * 0.30
+                let m3 = exp(-t * 25.0) * sin(2 * .pi * 4170.0 * t) * 0.15
+                return Float((m1 + m2 + m3) * 0.60)
+            }
+        case .easterEgg6:
+            return renderTone(sampleRate: sr, duration: 0.60, format: format) { t, _ in
+                let notes: [(Double, Double)] = [(0.00, 1318.51), (0.08, 1975.53)]
+                var s = 0.0
+                for (start, freq) in notes where t >= start {
+                    let lt = t - start
+                    let env = exp(-lt * 6.0) * min(1.0, lt / 0.004)
+                    s += (sin(2 * .pi * freq * lt) * 0.76 + sin(2 * .pi * freq * 2.4 * lt) * 0.24) * env
+                }
+                return Float(s * 0.60 * 0.65)
+            }
+        case .easterEgg1:
+            return renderTone(sampleRate: sr, duration: 0.35, format: format) { t, _ in
+                var s = exp(-t * 14.0) * sin(2 * .pi * 659.25 * t) * 0.70
+                if t >= 0.12 {
+                    let lt = t - 0.12
+                    s += exp(-lt * 14.0) * sin(2 * .pi * 622.25 * lt) * 0.70
+                }
+                return Float(s * 0.60)
+            }
+        }
+    }
+
     private func renderTone(
         sampleRate: Double,
         duration: Double,
@@ -198,8 +377,7 @@ final class JellyAudioSynthesizer {
     private let provider: any JellySoundProvider
     private let engine = AVAudioEngine()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-    private var gummyBuffers: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
-    private var woodBuffers: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
+    private var buffers: [DiceMaterialKind: [FeedbackEvent.Kind: AVAudioPCMBuffer]] = [:]
     private var voices: [(player: AVAudioPlayerNode, pitch: AVAudioUnitTimePitch)] = []
     private var nextVoiceIndex = 0
     private var isPrepared = false
@@ -213,13 +391,14 @@ final class JellyAudioSynthesizer {
         if !isPrepared {
             isPrepared = true
             let allKinds: [FeedbackEvent.Kind] = [.launch, .bounce, .teeterTick, .flipCrest, .settle, .easterEgg6, .easterEgg1]
-            for kind in allKinds {
-                if let gBuf = provider.makeBuffer(for: kind, materialKind: .gummy, format: format) {
-                    gummyBuffers[kind] = gBuf
+            for material in DiceMaterialKind.allCases {
+                var bank: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
+                for kind in allKinds {
+                    if let buf = provider.makeBuffer(for: kind, materialKind: material, format: format) {
+                        bank[kind] = buf
+                    }
                 }
-                if let wBuf = provider.makeBuffer(for: kind, materialKind: .wood, format: format) {
-                    woodBuffers[kind] = wBuf
-                }
+                buffers[material] = bank
             }
             // 8-voice polyphonic pool so up to 3 dice clacking at once never cut each other off
             for _ in 0..<8 {
@@ -239,8 +418,9 @@ final class JellyAudioSynthesizer {
 
     func play(event: FeedbackEvent, materialKind: DiceMaterialKind, streakCount: Int) {
         prepareIfNeeded()
-        let bank = materialKind == .wood ? woodBuffers : gummyBuffers
-        guard engine.isRunning, let buffer = bank[event.kind], !voices.isEmpty else { return }
+        guard engine.isRunning,
+              let buffer = buffers[materialKind]?[event.kind],
+              !voices.isEmpty else { return }
 
         let voice = voices[nextVoiceIndex]
         nextVoiceIndex = (nextVoiceIndex + 1) % voices.count

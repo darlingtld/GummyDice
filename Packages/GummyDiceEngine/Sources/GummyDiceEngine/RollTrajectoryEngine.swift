@@ -19,11 +19,14 @@ public enum OutcomeMoodTier: String, Sendable {
     case poutyOne     // Face 1: gentle pouty shiver + water droplets
     case playfulMid   // Faces 2..5: light sugar sparkles
 
-    public static func forFace(_ face: Int) -> OutcomeMoodTier {
-        switch face {
-        case 6: return .luckySix
-        case 1: return .poutyOne
-        default: return .playfulMid
+    public static func forValue(_ value: Int, kind: DieKind) -> OutcomeMoodTier {
+        switch kind {
+        case .coin, .decision:
+            return .playfulMid
+        case .pips, .d4, .d8, .d12, .d20:
+            if value == kind.faceCount { return .luckySix }
+            if value == 1 { return .poutyOne }
+            return .playfulMid
         }
     }
 }
@@ -105,6 +108,8 @@ public struct SettledOutcome: Sendable, Equatable {
 /// 3. Variable random roll duration across 3 weighted tiers with anti-fatigue guard,
 /// 4. Millisecond-exact collision-derived FeedbackEvent[] for Core Haptics & procedural audio.
 public final class RollTrajectoryEngine {
+    public let kind: DieKind
+    public let geometry: DieGeometry
     public let edgeLength: Float
     public let cornerRadius: Float
     public let dishRadius: Float
@@ -123,6 +128,7 @@ public final class RollTrajectoryEngine {
     private var cursorIndex: Int = 0
 
     public init(
+        kind: DieKind = .pips,
         edgeLength: Float = 0.06,
         cornerRadius: Float = 0.015,
         dishRadius: Float = 0.0888,
@@ -130,16 +136,20 @@ public final class RollTrajectoryEngine {
         initialFace: Int = 6,
         mistapGuardSeconds: Double = 0.25
     ) {
+        let normalizedFace = ((max(1, initialFace) - 1) % kind.faceCount) + 1
+        let geo = DieGeometry.make(kind: kind, edgeLength: edgeLength, cornerRadius: cornerRadius)
+        self.kind = kind
+        self.geometry = geo
         self.edgeLength = edgeLength
         self.cornerRadius = cornerRadius
         self.dishRadius = dishRadius
         self.maxSwayFraction = maxSwayFraction
-        self.lastSettledFace = initialFace
+        self.lastSettledFace = normalizedFace
         self.mistapGuardSeconds = mistapGuardSeconds
-        let q = RoundedCubeMath.targetFaceUpQuaternion(face: initialFace)
+        let q = geo.restingOrientation(value: normalizedFace)
         self.currentPose = DicePose(
             positionXZ: .zero,
-            elevationY: RoundedCubeMath.supportHeight(orientation: q, edgeLength: edgeLength, cornerRadius: cornerRadius),
+            elevationY: geo.supportHeight(orientation: q),
             orientation: q,
             scale: SIMD3<Float>(repeating: 1),
             lowestPointY: 0,
@@ -164,8 +174,8 @@ public final class RollTrajectoryEngine {
             return .ignoredMistapGuard(elapsed: elapsed)
         }
 
-        // Strict independent uniform 1/6 outcome first
-        let targetFace = forcedFace ?? Int.random(in: 1...6, using: &rng)
+        // Strict independent uniform 1...N outcome first
+        let targetFace = forcedFace ?? Int.random(in: 1...kind.faceCount, using: &rng)
 
         let tier: RollTempoTier
         if reduceMotion {
@@ -263,7 +273,7 @@ public final class RollTrajectoryEngine {
             let settled = SettledOutcome(
                 face: plan.targetFace,
                 streakCount: streakCount,
-                mood: OutcomeMoodTier.forFace(plan.targetFace),
+                mood: OutcomeMoodTier.forValue(plan.targetFace, kind: kind),
                 tier: plan.tier
             )
             let lastKF = plan.keyframes.last!
@@ -341,8 +351,7 @@ public final class RollTrajectoryEngine {
             let probe = RigidBodyDiceSimulator.simulate(
                 startPosition: startPos,
                 startOrientation: startQ,
-                edgeLength: edgeLength,
-                cornerRadius: cornerRadius,
+                geometry: geometry,
                 dishRadius: dishRadius,
                 params: candidate,
                 recordTrace: false
@@ -357,8 +366,7 @@ public final class RollTrajectoryEngine {
                 let full = RigidBodyDiceSimulator.simulate(
                     startPosition: startPos,
                     startOrientation: startQ,
-                    edgeLength: edgeLength,
-                    cornerRadius: cornerRadius,
+                    geometry: geometry,
                     dishRadius: dishRadius,
                     params: candidate,
                     recordTrace: true
@@ -367,19 +375,18 @@ public final class RollTrajectoryEngine {
             }
         }
 
-        // Rare fallback (<4%): use the exact chosen throw style + octahedral symmetry relabeling
+        // Fallback: use the exact chosen throw style + exact hull symmetry relabeling
         let fallback = RigidBodyDiceSimulator.simulate(
             startPosition: startPos,
             startOrientation: startQ,
-            edgeLength: edgeLength,
-            cornerRadius: cornerRadius,
+            geometry: geometry,
             dishRadius: dishRadius,
             params: fallbackParams,
             recordTrace: true
         )
         let remap = fallback.restingFace == targetFace
             ? nil
-            : RigidBodyDiceSimulator.cubeSymmetryRemap(from: targetFace, to: fallback.restingFace)
+            : geometry.symmetryRemap(from: targetFace, to: fallback.restingFace)
         return makeRollPlan(from: fallback, targetFace: targetFace, tier: tier, tail: tail, remap: remap)
     }
 
@@ -571,7 +578,7 @@ public final class RollTrajectoryEngine {
         let startQ = currentPose.orientation
         let yaw = Float.random(in: -12...12, using: &rng) * (.pi / 180)
         let endQ = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
-            * RoundedCubeMath.targetFaceUpQuaternion(face: targetFace)
+            * geometry.restingOrientation(value: targetFace)
 
         let steps = 36
         var frames: [PhysicsKeyframe] = []
@@ -580,7 +587,7 @@ public final class RollTrajectoryEngine {
             let u = Float(i) / Float(steps)
             let smooth = u * u * (3 - 2 * u)
             let q = simd_slerp(startQ, endQ, smooth)
-            let support = RoundedCubeMath.supportHeight(orientation: q, edgeLength: edgeLength, cornerRadius: cornerRadius)
+            let support = geometry.supportHeight(orientation: q)
             let lift = sin(u * .pi) * edgeLength * 0.22
             let pos = SIMD3<Float>(startPos.x * (1 - smooth), support + lift, startPos.z * (1 - smooth))
             frames.append(PhysicsKeyframe(
@@ -630,9 +637,10 @@ public final class RollTrajectoryEngine {
 
         appendStrict(max(duration - 0.05, (events.last?.time ?? 0.05) + 0.02), .settle, 0.85)
 
-        if targetFace == 6 {
+        let mood = OutcomeMoodTier.forValue(targetFace, kind: kind)
+        if mood == .luckySix {
             appendStrict(duration + 0.04, .easterEgg6, 0.65)
-        } else if targetFace == 1 {
+        } else if mood == .poutyOne {
             appendStrict(duration + 0.05, .easterEgg1, 0.35)
         }
         return events
