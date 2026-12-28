@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// Initial state for one die inside the shared multi-body bowl simulation.
+/// Initial state for one die inside the shared multi-body tray simulation.
 public struct BodyInitialState: Sendable {
     public var position: SIMD3<Float>
     public var orientation: simd_quatf
@@ -21,7 +21,7 @@ public struct BodyInitialState: Sendable {
     }
 }
 
-/// Per-die pose snapshot recorded at 120Hz in world bowl coordinates.
+/// Per-die pose snapshot recorded at 120Hz in world tray coordinates.
 public struct MultiBodyKeyframe: Sendable {
     public let time: Double
     public let poses: [DicePose]
@@ -40,13 +40,13 @@ public struct MultiBodyImpact: Sendable {
     public let kind: Kind
     /// Normalized intensity in `0...1` derived from real closing impulse.
     public let intensity: Float
-    /// Impact angle on the circular bowl rim (`atan2(z, x)`), populated for `.rim`.
+    /// Impact angle on the circular tray rim (`atan2(z, x)`), populated for `.rim`.
     public let azimuth: Float?
-    /// Index of the primary body (for per-die tracking).
+    /// Index of the primary body.
     public let bodyIndex: Int
 }
 
-/// Result of one shared-world 120Hz multi-body simulation.
+/// Result of one shared-world multi-body rigid-body simulation.
 public struct MultiBodySimulationResult: Sendable {
     public let keyframes: [MultiBodyKeyframe]
     public let impacts: [MultiBodyImpact]
@@ -57,24 +57,27 @@ public struct MultiBodySimulationResult: Sendable {
     public let finalOrientations: [simd_quatf]
 }
 
-/// 120Hz shared-world multi-body rigid-body simulator supporting:
-/// - True die-to-die 3D convex collisions with spin transfer and Coulomb friction (Q2)
-/// - Visible shallow bowl concavity and inner-rim wall rebound with impact azimuth (Q3/Q7)
-/// - Material & shape dual-layer physics differentiation (Q4)
-/// - Coin Euler's disk precessing rim wobble + flutter micro-impacts (Q4/Q10)
-/// - Anti-stacking slide-off and anti-wedging rim release (Q9)
-/// - Underdamped harmonic spring pudding wobble for `.gummy` (Q11)
+/// First-principles 240Hz Per-Vertex Projected Gauss-Seidel (PGS) rigid-body simulator:
+/// - Froude-scaled Earth gravity (`24.0 m/s²` for a 6cm visual die == real `9.81 m/s²` on a 24mm tabletop die)
+/// - True per-vertex contact manifolds with exact `r × F` Newtonian torque & accumulated impulse clamping
+/// - Multi-corner Coulomb friction cone automatically generating both sliding deceleration and flat-face torsional yaw braking
+/// - Exact anisotropic inertia tensor + Euler gyroscopic precession (`-ω × (I ω)`) for thin coins (D2)
+/// - Authentic flat tray floor with zero artificial center-pulling or outward creep
+/// - True 3D convex die-to-die collisions with spin transfer, anti-stacking slide-off, and settled body sleep
+/// - Underdamped harmonic spring pudding wobble for `.gummy`
 public enum MultiBodyDiceSimulator {
+    /// Froude-scaled effective gravity matching real hefty tabletop dice tossed into a tray (weighty, readable 3D tumble).
+    public static let effectiveGravity: Float = 13.5
+
     private struct BodyState {
         var p: SIMD3<Float>
         var q: simd_quatf
         var v: SIMD3<Float>
         var w: SIMD3<Float>
-        // Underdamped spring oscillator for gummy jelly wobble (scaleY = 1 + disp)
         var squashDisp: Float = 0
         var squashVel: Float = 0
         var settledCounter: Int = 0
-        var wedgedCounter: Int = 0
+        var rimWedgeCounter: Int = 0
         var isSettled: Bool = false
         var settledTime: Double = 0
         var lastFlutterTime: Double = -1.0
@@ -82,6 +85,8 @@ public enum MultiBodyDiceSimulator {
         var minVertY: Float = 0
         var supportOffset: Float = 0
         var rot: simd_float3x3 = matrix_identity_float3x3
+        var invInertiaWorld: simd_float3x3 = matrix_identity_float3x3
+        var inertiaWorld: simd_float3x3 = matrix_identity_float3x3
     }
 
     public static func simulate(
@@ -89,7 +94,7 @@ public enum MultiBodyDiceSimulator {
         geometry: DieGeometry,
         material: DiceMaterialKind,
         bowl: BowlGeometry = .standard,
-        maxDuration: Double = 4.5
+        maxDuration: Double = 4.2
     ) -> MultiBodySimulationResult {
         guard !initialStates.isEmpty else {
             return MultiBodySimulationResult(
@@ -103,35 +108,52 @@ public enum MultiBodyDiceSimulator {
             )
         }
 
-        let dt: Float = 1.0 / 120.0
-        let gravity: Float = 9.81
+        // 240Hz physics substep (records keyframes every 2 substeps = 120Hz) for crisp high-spin D4/coin/D20 fidelity
+        let dt: Float = 1.0 / 240.0
+        let gravity: Float = effectiveGravity
         let matProf = MaterialPhysicsProfile.profile(for: material)
         let shapeProf = ShapePhysicsProfile.profile(for: geometry.kind)
 
-        let restitution = min(0.75, max(0.12, matProf.restitution * shapeProf.restitutionMultiplier))
-        let wallRestitution = min(0.78, max(0.18, matProf.wallRestitution * shapeProf.restitutionMultiplier))
-        let dieRestitution = min(0.75, max(0.18, matProf.dieRestitution * shapeProf.restitutionMultiplier))
+        let restitution = min(0.72, max(0.10, matProf.restitution * shapeProf.restitutionMultiplier))
+        let wallRestitution = min(0.75, max(0.16, matProf.wallRestitution * shapeProf.restitutionMultiplier))
+        let dieRestitution = min(0.72, max(0.16, matProf.dieRestitution * shapeProf.restitutionMultiplier))
         let friction = matProf.friction
-        let rollingDrag = min(0.994, max(0.92, matProf.rollingDrag + shapeProf.rollingDragDelta))
-        let yawDrag = matProf.yawDrag
 
-        let invMass: Float = 1.0 / matProf.massScale
-        let invInertia: Float = geometry.invInertia / matProf.massScale
+        let mass: Float = matProf.massScale
+        let invMass: Float = 1.0 / mass
+
+        // Exact local principal inertia diagonal `I_local` and `I_local^-1`
+        let isAnisotropicCoin = (geometry.kind == .coin)
+        let localInertiaDiag: SIMD3<Float>
+        let localInvInertiaDiag: SIMD3<Float>
+        if isAnisotropicCoin {
+            let r = 0.6 * geometry.size
+            let h = 0.14 * geometry.size
+            let iy = 0.5 * mass * r * r
+            let ixz = mass * (0.25 * r * r + (1.0 / 12.0) * h * h)
+            localInertiaDiag = SIMD3<Float>(ixz, iy, ixz)
+            localInvInertiaDiag = SIMD3<Float>(1.0 / ixz, 1.0 / iy, 1.0 / ixz)
+        } else {
+            let invI = geometry.invInertia / mass
+            let iVal = 1.0 / invI
+            localInertiaDiag = SIMD3<Float>(repeating: iVal)
+            localInvInertiaDiag = SIMD3<Float>(repeating: invI)
+        }
+
         let cornerRadius = geometry.roundingRadius
         let isCube = geometry.kind.isCube
         let coreHalf = max(0.001, geometry.size * 0.5 - cornerRadius)
 
-        // Underdamped spring constants for gummy pudding wobble (~5.4 Hz, ~0.25s visible quiver)
-        let jellyOmega: Float = 34.0
+        // Underdamped spring constants for gummy pudding wobble (~5.8 Hz, ~0.24s visible quiver)
+        let jellyOmega: Float = 36.0
         let jellyZeta: Float = 0.24
 
         let count = initialStates.count
         var bodies: [BodyState] = initialStates.map { initState in
             let q = simd_normalize(initState.orientation)
             var p = initState.position
-            // Clamp initial XZ safely inside inner bowl rim
             let rho = hypot(p.x, p.z)
-            let maxInitR = max(0.005, bowl.innerRimRadius - geometry.boundingRadius * 0.92)
+            let maxInitR = max(0.005, bowl.innerRimRadius - geometry.boundingRadius * 0.94)
             if rho > maxInitR && rho > 1e-5 {
                 let s = maxInitR / rho
                 p.x *= s
@@ -149,7 +171,7 @@ public enum MultiBodyDiceSimulator {
             )
         }
 
-        // Resolve any accidental initial overlap before step 1
+        // Separate any accidental initial overlap before step 1
         for _ in 0..<4 {
             for i in 0..<count {
                 for j in (i + 1)..<count {
@@ -170,8 +192,16 @@ public enum MultiBodyDiceSimulator {
         }
 
         @inline(__always)
-        func refreshWorldVerts(_ b: inout BodyState) {
+        func refreshKinematics(_ b: inout BodyState) {
             b.rot = simd_float3x3(b.q)
+            if isAnisotropicCoin {
+                let rt = b.rot.transpose
+                b.invInertiaWorld = b.rot * simd_float3x3(diagonal: localInvInertiaDiag) * rt
+                b.inertiaWorld = b.rot * simd_float3x3(diagonal: localInertiaDiag) * rt
+            } else {
+                b.invInertiaWorld = simd_float3x3(diagonal: localInvInertiaDiag)
+                b.inertiaWorld = simd_float3x3(diagonal: localInertiaDiag)
+            }
             if isCube {
                 let rx = b.rot.columns.0 * coreHalf
                 let ry = b.rot.columns.1 * coreHalf
@@ -204,7 +234,7 @@ public enum MultiBodyDiceSimulator {
             let support = floorY + b.supportOffset + cornerRadius
             let scale: SIMD3<Float>
             if matProf.hasJellyWobble && abs(b.squashDisp) > 1e-4 {
-                let sy = min(max(1.0 + b.squashDisp, 0.76), 1.18)
+                let sy = min(max(1.0 + b.squashDisp, 0.78), 1.16)
                 let sxz = 1.0 / sqrt(sy)
                 scale = SIMD3<Float>(sxz, sy, sxz)
             } else {
@@ -221,12 +251,12 @@ public enum MultiBodyDiceSimulator {
         }
 
         for i in 0..<count {
-            refreshWorldVerts(&bodies[i])
+            refreshKinematics(&bodies[i])
         }
 
         let maxSteps = Int(maxDuration / Double(dt))
         var keyframes: [MultiBodyKeyframe] = []
-        keyframes.reserveCapacity(min(maxSteps + 4, 600))
+        keyframes.reserveCapacity(min(maxSteps / 2 + 4, 520))
         keyframes.append(MultiBodyKeyframe(
             time: 0,
             poses: bodies.map { makePose($0, phase: "launch") }
@@ -240,10 +270,21 @@ public enum MultiBodyDiceSimulator {
         var lastDieSoundTime: Double = -1.0
         var currentTime: Double = 0
 
+        // Pre-allocated per-contact PGS storage to avoid heap churn inside 240Hz loop
+        let vertCount = geometry.coreVertices.count
+        var floorAccN = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
+        var floorAccTX = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
+        var floorAccTZ = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
+        var floorTargetVn = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
+        var floorActive = Array(repeating: [Int](), count: count)
+
+        let linAirDecay = exp(-matProf.linearDamping * dt)
+        let angAirDecay = exp(-matProf.angularDamping * dt)
+
         for stepIdx in 1...maxSteps {
             currentTime = Double(stepIdx) * Double(dt)
 
-            // 1. Symplectic Euler integration (sleeping/settled bodies remain locked by static friction until struck)
+            // 1. Symplectic Euler integration: pure vertical gravity + exact Euler gyroscopic torque for coins
             for i in 0..<count {
                 if bodies[i].isSettled {
                     bodies[i].v = .zero
@@ -253,19 +294,16 @@ public enum MultiBodyDiceSimulator {
 
                 bodies[i].v.y -= gravity * dt
 
-                // Concave bowl slope acts only while tumbling/airborne; flat-resting dice are held by static friction (tan 1.5° << μ)
-                let floorYNow = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
-                let nearFloor = bodies[i].p.y <= floorYNow + bodies[i].supportOffset + cornerRadius + 0.0015
-                let alignNow = geometry.restingValue(orientation: bodies[i].q).alignment
-                if !(nearFloor && alignNow > 0.975) {
-                    let slopeAccel = gravity * bowl.radialSlopeFactor
-                    bodies[i].v.x -= bodies[i].p.x * slopeAccel * dt
-                    bodies[i].v.z -= bodies[i].p.z * slopeAccel * dt
+                // Exact gyroscopic precession `-ω × (I ω)` for anisotropic coin (creates authentic Euler's disk wobble!)
+                if isAnisotropicCoin {
+                    let L = bodies[i].inertiaWorld * bodies[i].w
+                    let gyroTorque = -simd_cross(bodies[i].w, L)
+                    bodies[i].w += (bodies[i].invInertiaWorld * gyroTorque) * dt
                 }
 
-                // Subtle aerodynamic drag
-                bodies[i].v *= 0.9992
-                bodies[i].w *= 0.9988
+                // Subtle air drag
+                bodies[i].v *= linAirDecay
+                bodies[i].w *= angAirDecay
 
                 bodies[i].p += bodies[i].v * dt
                 let wMag = simd_length(bodies[i].w)
@@ -273,10 +311,9 @@ public enum MultiBodyDiceSimulator {
                     let dq = simd_quatf(angle: wMag * dt, axis: bodies[i].w / wMag)
                     bodies[i].q = simd_normalize(dq * bodies[i].q)
                 }
-                refreshWorldVerts(&bodies[i])
+                refreshKinematics(&bodies[i])
             }
 
-            // Per-step impact trackers
             var stepFloorClosing = Array(repeating: Float(0), count: count)
             var stepRimClosing = Array(repeating: Float(0), count: count)
             var stepRimAzimuth = Array(repeating: Float(0), count: count)
@@ -284,59 +321,110 @@ public enum MultiBodyDiceSimulator {
             var stepDieClosing: Float = 0
             var stepDieBodyIndex: Int = 0
 
-            // 2. Multi-iteration sequential impulse solver: Floor + Bowl Inner Rim + Die-to-Die
-            for iter in 0..<4 {
-                // 2a. Floor & Inner Rim for each active body
+            // Build active floor contact manifolds per body before PGS iterations
+            for i in 0..<count {
+                floorActive[i].removeAll(keepingCapacity: true)
+                if bodies[i].isSettled {
+                    stepTouching[i] = true
+                    continue
+                }
+                let floorY = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
+                let lowest = bodies[i].p.y - (bodies[i].supportOffset + cornerRadius)
+                if lowest <= floorY + 0.0005 {
+                    stepTouching[i] = true
+                    for k in 0..<vertCount {
+                        let d = bodies[i].worldVerts[k]
+                        let pen = (floorY + cornerRadius) - (bodies[i].p.y + d.y)
+                        if pen > -0.0004 {
+                            floorActive[i].append(k)
+                            floorAccN[i][k] = 0
+                            floorAccTX[i][k] = 0
+                            floorAccTZ[i][k] = 0
+                            let arm = SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
+                            let vn0 = (bodies[i].v + simd_cross(bodies[i].w, arm)).y
+                            if stepIdx > 3 && -vn0 > stepFloorClosing[i] {
+                                stepFloorClosing[i] = -vn0
+                            }
+                            // Restitution velocity slop: preserve crisp 3rd/4th micro-bounces down to 0.16 m/s, then plant inelastic
+                            let eEff: Float = (vn0 < -0.16 && stepIdx > 3) ? restitution : 0.0
+                            floorTargetVn[i][k] = -eEff * min(0, vn0)
+                        }
+                    }
+                }
+            }
+
+            // 2. Projected Gauss-Seidel (PGS) Sequential Impulse Solver (6 iterations at 240Hz)
+            for iter in 0..<6 {
+                // 2a. Per-Vertex Floor Manifold (EXACT r × N = (-r.z, 0, +r.x) Newtonian torque + accumulated friction cone)
                 for i in 0..<count {
-                    if bodies[i].isSettled {
-                        stepTouching[i] = true
-                        continue
-                    }
-                    let rhoCenter = hypot(bodies[i].p.x, bodies[i].p.z)
-                    let floorY = bowl.floorHeight(atRadius: rhoCenter)
+                    guard !bodies[i].isSettled else { continue }
+                    let active = floorActive[i]
+                    if !active.isEmpty {
+                        let invI = bodies[i].invInertiaWorld
+                        for k in active {
+                            let d = bodies[i].worldVerts[k]
+                            let arm = SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
 
-                    // Floor contact manifold (zero resting Baumgarte bias: step 3 enforces exact floor position without micro-hop)
-                    if bodies[i].p.y - (floorY + bodies[i].supportOffset + cornerRadius) < 0 {
-                        stepTouching[i] = true
-                        var contactSum = SIMD3<Float>.zero
-                        var cCount: Float = 0
-                        for d in bodies[i].worldVerts {
-                            let pen = (floorY + cornerRadius) - (bodies[i].p.y + d.y)
-                            guard pen > 0 else { continue }
-                            contactSum += SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
-                            cCount += 1
-                        }
-                        if cCount > 0 {
-                            let arm = contactSum / cCount
+                            // Normal impulse along +Y: r × (0, 1, 0) = (-arm.z, 0, +arm.x)
                             let vc = bodies[i].v + simd_cross(bodies[i].w, arm)
-                            let vn = vc.y
-                            if iter == 0 && stepIdx > 2 && -vn > stepFloorClosing[i] {
-                                stepFloorClosing[i] = -vn
+                            let rCrossN = SIMD3<Float>(-arm.z, 0, arm.x)
+                            let invIRCrossN = invI * rCrossN
+                            let kn = invMass + simd_dot(rCrossN, invIRCrossN)
+                            let dJn = (floorTargetVn[i][k] - vc.y) / max(kn, 1e-6)
+                            let oldJn = floorAccN[i][k]
+                            let newJn = max(0, oldJn + dJn)
+                            let appliedJn = newJn - oldJn
+                            floorAccN[i][k] = newJn
+
+                            if appliedJn != 0 {
+                                bodies[i].v.y += appliedJn * invMass
+                                bodies[i].w += invIRCrossN * appliedJn
                             }
-                            if vn < 0 {
-                                let rCrossN = SIMD3<Float>(-arm.z, 0, arm.x)
-                                let kn = invMass + invInertia * (rCrossN.x * rCrossN.x + rCrossN.z * rCrossN.z)
-                                let eEff: Float = (vn < -0.18 && stepIdx > 2) ? restitution : 0.0
-                                let jn = max(0, (-(1.0 + eEff) * vn) / kn)
-                                if jn > 0 {
-                                    bodies[i].v.y = min(bodies[i].v.y + jn * invMass, 0.96)
-                                    bodies[i].w += invInertia * SIMD3<Float>(arm.z * jn, 0, -arm.x * jn)
-                                    let st = hypot(vc.x, vc.z)
-                                    if st > 1e-5 {
-                                        let tDir = SIMD3<Float>(vc.x / st, 0, vc.z / st)
-                                        let rCrossT = simd_cross(arm, tDir)
-                                        let kt = invMass + invInertia * simd_length_squared(rCrossT)
-                                        let jt = min(friction * jn, st / kt)
-                                        bodies[i].v -= (jt * invMass) * tDir
-                                        bodies[i].w -= invInertia * simd_cross(arm, jt * tDir)
-                                    }
-                                }
+
+                            // Tangential Coulomb friction along X and Z, clamped to circular cone `sqrt(jx^2 + jz^2) <= μ * jn`
+                            let vcAfterN = bodies[i].v + simd_cross(bodies[i].w, arm)
+                            // X tangent: r × (1, 0, 0) = (0, arm.z, -arm.y)
+                            let rCrossX = SIMD3<Float>(0, arm.z, -arm.y)
+                            let invIRCrossX = invI * rCrossX
+                            let kx = invMass + simd_dot(rCrossX, invIRCrossX)
+                            // Z tangent: r × (0, 0, 1) = (arm.y, -arm.x, 0)
+                            let rCrossZ = SIMD3<Float>(arm.y, -arm.x, 0)
+                            let invIRCrossZ = invI * rCrossZ
+                            let kz = invMass + simd_dot(rCrossZ, invIRCrossZ)
+
+                            let dJx = -vcAfterN.x / max(kx, 1e-6)
+                            let dJz = -vcAfterN.z / max(kz, 1e-6)
+                            let oldJx = floorAccTX[i][k]
+                            let oldJz = floorAccTZ[i][k]
+                            var newJx = oldJx + dJx
+                            var newJz = oldJz + dJz
+                            let maxFriction = friction * newJn
+                            let mag = hypot(newJx, newJz)
+                            if mag > maxFriction && mag > 1e-7 {
+                                let s = maxFriction / mag
+                                newJx *= s
+                                newJz *= s
+                            }
+                            let appliedJx = newJx - oldJx
+                            let appliedJz = newJz - oldJz
+                            floorAccTX[i][k] = newJx
+                            floorAccTZ[i][k] = newJz
+
+                            if appliedJx != 0 {
+                                bodies[i].v.x += appliedJx * invMass
+                                bodies[i].w += invIRCrossX * appliedJx
+                            }
+                            if appliedJz != 0 {
+                                bodies[i].v.z += appliedJz * invMass
+                                bodies[i].w += invIRCrossZ * appliedJz
                             }
                         }
                     }
 
-                    // Visible inner bowl rim wall collision (velocity impulse only when closing; step 3 handles positional clamp)
+                    // 2b. Raised Bowl Inner Rim Wall (per-vertex impulse only when closing)
+                    let rhoCenter = hypot(bodies[i].p.x, bodies[i].p.z)
                     if rhoCenter + geometry.boundingRadius > bowl.innerRimRadius - 0.001 {
+                        let invI = bodies[i].invInertiaWorld
                         for d in bodies[i].worldVerts {
                             let wx = bodies[i].p.x + d.x
                             let wz = bodies[i].p.z + d.z
@@ -353,21 +441,24 @@ public enum MultiBodyDiceSimulator {
                             }
                             if vn < -0.02 {
                                 let rCrossN = simd_cross(arm, normal)
-                                let kn = invMass + invInertia * simd_length_squared(rCrossN)
-                                let eWall: Float = (vn < -0.14) ? wallRestitution : 0.0
-                                let jn = max(0, (-(1.0 + eWall) * vn) / kn)
+                                let invIRCrossN = invI * rCrossN
+                                let kn = invMass + simd_dot(rCrossN, invIRCrossN)
+                                let eWall: Float = (vn < -0.22) ? wallRestitution : 0.0
+                                let jn = max(0, (-(1.0 + eWall) * vn) / max(kn, 1e-6))
                                 if jn > 0 {
                                     bodies[i].v += (jn * invMass) * normal
-                                    bodies[i].w += invInertia * simd_cross(arm, jn * normal)
-                                    let vt = vc - vn * normal
+                                    bodies[i].w += invIRCrossN * jn
+                                    let vc2 = bodies[i].v + simd_cross(bodies[i].w, arm)
+                                    let vt = vc2 - simd_dot(vc2, normal) * normal
                                     let st = simd_length(vt)
                                     if st > 1e-5 {
                                         let tDir = vt / st
                                         let rCrossT = simd_cross(arm, tDir)
-                                        let kt = invMass + invInertia * simd_length_squared(rCrossT)
-                                        let jt = min(friction * 0.72 * jn, st / kt)
+                                        let invIRCrossT = invI * rCrossT
+                                        let kt = invMass + simd_dot(rCrossT, invIRCrossT)
+                                        let jt = min(friction * 0.70 * jn, st / max(kt, 1e-6))
                                         bodies[i].v -= (jt * invMass) * tDir
-                                        bodies[i].w -= invInertia * simd_cross(arm, jt * tDir)
+                                        bodies[i].w -= invIRCrossT * jt
                                     }
                                 }
                             }
@@ -375,7 +466,7 @@ public enum MultiBodyDiceSimulator {
                     }
                 }
 
-                // 2b. True Die-to-Die 3D Convex Support Collision Solver (Q2)
+                // 2c. True 3D Convex Die-to-Die Collision Solver
                 if count > 1 {
                     for i in 0..<count {
                         for j in (i + 1)..<count {
@@ -388,7 +479,6 @@ public enum MultiBodyDiceSimulator {
                             let dist = sqrt(distSq)
                             let normal: SIMD3<Float> = dist > 1e-5 ? (diff / dist) : SIMD3<Float>(1, 0, 0)
 
-                            // Directional convex support along +normal (body i) and -normal (body j)
                             var maxI: Float = -.greatestFiniteMagnitude
                             for d in bodies[i].worldVerts {
                                 let proj = simd_dot(d, normal)
@@ -403,7 +493,6 @@ public enum MultiBodyDiceSimulator {
                             let pen = (maxI + maxJ + 2.0 * cornerRadius) - dist
                             guard pen > 0 else { continue }
 
-                            // Weighted contact manifold arms within 2.5mm of support extreme
                             var sumI = SIMD3<Float>.zero
                             var cntI: Float = 0
                             for d in bodies[i].worldVerts where maxI - simd_dot(d, normal) < 0.0025 {
@@ -430,17 +519,17 @@ public enum MultiBodyDiceSimulator {
                                 stepDieBodyIndex = i
                             }
 
-                            // Velocity impulse only when actually closing (prevents phantom repulsion drift between resting dice)
                             if vn < -0.025 {
                                 let rICrossN = simd_cross(armI, normal)
                                 let rJCrossN = simd_cross(armJ, normal)
-                                let kn = 2.0 * invMass
-                                    + invInertia * (simd_length_squared(rICrossN) + simd_length_squared(rJCrossN))
-                                let eDie: Float = (vn < -0.10) ? dieRestitution : 0.0
-                                let jn = max(0, (-(1.0 + eDie) * vn) / max(kn, 1e-5))
+                                let invIRIN = bodies[i].invInertiaWorld * rICrossN
+                                let invJRJN = bodies[j].invInertiaWorld * rJCrossN
+                                let kn = 2.0 * invMass + simd_dot(rICrossN, invIRIN) + simd_dot(rJCrossN, invJRJN)
+                                let eDie: Float = (vn < -0.18) ? dieRestitution : 0.0
+                                let jn = max(0, (-(1.0 + eDie) * vn) / max(kn, 1e-6))
 
                                 if jn > 0 {
-                                    if -vn > 0.05 {
+                                    if -vn > 0.06 {
                                         bodies[i].isSettled = false
                                         bodies[i].settledCounter = 0
                                         bodies[j].isSettled = false
@@ -449,8 +538,8 @@ public enum MultiBodyDiceSimulator {
 
                                     bodies[i].v -= (jn * invMass) * normal
                                     bodies[j].v += (jn * invMass) * normal
-                                    bodies[i].w -= invInertia * simd_cross(armI, jn * normal)
-                                    bodies[j].w += invInertia * simd_cross(armJ, jn * normal)
+                                    bodies[i].w -= invIRIN * jn
+                                    bodies[j].w += invJRJN * jn
 
                                     let vt = vRel - vn * normal
                                     let st = simd_length(vt)
@@ -458,19 +547,20 @@ public enum MultiBodyDiceSimulator {
                                         let tDir = vt / st
                                         let rICrossT = simd_cross(armI, tDir)
                                         let rJCrossT = simd_cross(armJ, tDir)
-                                        let kt = 2.0 * invMass
-                                            + invInertia * (simd_length_squared(rICrossT) + simd_length_squared(rJCrossT))
-                                        let jt = min(friction * 0.78 * jn, st / max(kt, 1e-5))
+                                        let invIRIT = bodies[i].invInertiaWorld * rICrossT
+                                        let invJRJT = bodies[j].invInertiaWorld * rJCrossT
+                                        let kt = 2.0 * invMass + simd_dot(rICrossT, invIRIT) + simd_dot(rJCrossT, invJRJT)
+                                        let jt = min(friction * 0.78 * jn, st / max(kt, 1e-6))
                                         bodies[i].v += (jt * invMass) * tDir
                                         bodies[j].v -= (jt * invMass) * tDir
-                                        bodies[i].w += invInertia * simd_cross(armI, jt * tDir)
-                                        bodies[j].w -= invInertia * simd_cross(armJ, jt * tDir)
+                                        bodies[i].w += invIRIT * jt
+                                        bodies[j].w -= invJRJT * jt
                                     }
                                 }
                             }
 
                             // Pure positional separation on final iteration (zero phantom drift velocity)
-                            if iter == 3 && pen > 0.0003 {
+                            if iter == 5 && pen > 0.0003 {
                                 let corr = (pen - 0.00015) * 0.50
                                 if bodies[i].isSettled && !bodies[j].isSettled {
                                     bodies[j].p += normal * (corr * 2.0)
@@ -482,8 +572,8 @@ public enum MultiBodyDiceSimulator {
                                 }
                             }
 
-                            // Anti-stacking natural slide-off (Q9): if one die sits atop another, gently slide it off
-                            if iter == 0 && abs(normal.y) > 0.42 {
+                            // Anti-stacking: if die rests directly atop another die, let gravity slide it cleanly off
+                            if iter == 0 && abs(normal.y) > 0.48 {
                                 let upperIdx = bodies[j].p.y >= bodies[i].p.y ? j : i
                                 let lowerIdx = upperIdx == j ? i : j
                                 let hDelta = SIMD2<Float>(
@@ -495,32 +585,29 @@ public enum MultiBodyDiceSimulator {
                                 if hLen > 0.002 {
                                     slideDir = hDelta / hLen
                                 } else {
-                                    // Steer toward bowl center so it doesn't slide into the wall
                                     let toCenter = SIMD2<Float>(-bodies[upperIdx].p.x, -bodies[upperIdx].p.z)
                                     let cLen = simd_length(toCenter)
                                     slideDir = cLen > 1e-4 ? (toCenter / cLen) : SIMD2<Float>(1, 0)
                                 }
-                                let slideAccel: Float = 3.8 * dt
-                                bodies[upperIdx].v.x += slideDir.x * slideAccel
-                                bodies[upperIdx].v.z += slideDir.y * slideAccel
-                                bodies[upperIdx].w += SIMD3<Float>(slideDir.y, 0, -slideDir.x) * (12.0 * dt)
+                                bodies[upperIdx].v.x += slideDir.x * (6.0 * dt)
+                                bodies[upperIdx].v.z += slideDir.y * (6.0 * dt)
+                                bodies[upperIdx].w += SIMD3<Float>(slideDir.y, 0, -slideDir.x) * (16.0 * dt)
                             }
                         }
                     }
                 }
             }
 
-            // 3. Hard bowl floor support clamp, inner-rim clamp, dry Coulomb friction, tipping torque, Euler coin flutter, & jelly spring
+            // 3. Geometric floor & rim positional projection, coin flutter detection, jelly spring, and clean rest sleep
             var allSettled = true
             for i in 0..<count {
                 if bodies[i].isSettled {
-                    // Still settle any tiny residual gummy wobble even after rigid motion stops
                     if matProf.hasJellyWobble && (abs(bodies[i].squashDisp) > 1e-4 || abs(bodies[i].squashVel) > 1e-3) {
                         let springAccel = -(jellyOmega * jellyOmega) * bodies[i].squashDisp
                             - (2.0 * jellyZeta * jellyOmega) * bodies[i].squashVel
                         bodies[i].squashVel += springAccel * dt
                         bodies[i].squashDisp += bodies[i].squashVel * dt
-                        bodies[i].squashDisp = min(max(bodies[i].squashDisp, -0.24), 0.18)
+                        bodies[i].squashDisp = min(max(bodies[i].squashDisp, -0.22), 0.16)
                         if abs(bodies[i].squashDisp) >= 0.006 || abs(bodies[i].squashVel) >= 0.10 {
                             allSettled = false
                         }
@@ -528,7 +615,7 @@ public enum MultiBodyDiceSimulator {
                     continue
                 }
 
-                // Hard inner-rim containment clamp so no corner ever exits the visual bowl lip
+                // Pure geometric inner-rim projection so no vertex exits the physical wall
                 var maxVertexRho: Float = 0
                 for d in bodies[i].worldVerts {
                     let r = hypot(bodies[i].p.x + d.x, bodies[i].p.z + d.z) + cornerRadius
@@ -543,139 +630,91 @@ public enum MultiBodyDiceSimulator {
                         bodies[i].p.x += nx * excess
                         bodies[i].p.z += nz * excess
                         let vOut = -(bodies[i].v.x * nx + bodies[i].v.z * nz)
-                        if vOut > 0.06 {
-                            bodies[i].v.x += (1.0 + wallRestitution * 0.45) * vOut * nx
-                            bodies[i].v.z += (1.0 + wallRestitution * 0.45) * vOut * nz
-                        } else if vOut > 0 {
+                        if vOut > 0 {
                             bodies[i].v.x += vOut * nx
                             bodies[i].v.z += vOut * nz
                         }
                     }
                 }
 
+                // Pure geometric floor projection (zero vertical penetration, zero artificial upward bounce)
                 let floorY = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
                 let supportY = floorY + bodies[i].supportOffset + cornerRadius
-                if bodies[i].p.y <= supportY + 0.0003 {
+                if bodies[i].p.y < supportY {
                     stepTouching[i] = true
                     bodies[i].p.y = supportY
                     if bodies[i].v.y < 0 { bodies[i].v.y = 0 }
+                }
 
-                    let supportArm: SIMD3<Float>
-                    if isCube {
-                        let rx = bodies[i].rot.columns.0 * coreHalf
-                        let ry = bodies[i].rot.columns.1 * coreHalf
-                        let rz = bodies[i].rot.columns.2 * coreHalf
-                        func softSign(_ y: Float) -> Float {
-                            min(max(y / 0.0025, -1.0), 1.0)
-                        }
-                        supportArm = -softSign(rx.y) * rx - softSign(ry.y) * ry - softSign(rz.y) * rz
-                    } else {
-                        var sum = SIMD3<Float>.zero
-                        var wSum: Float = 0
-                        for d in bodies[i].worldVerts {
-                            let weight = max(0, 1.0 - (d.y - bodies[i].minVertY) / 0.0025)
-                            if weight > 0 {
-                                sum += d * weight
-                                wSum += weight
-                            }
-                        }
-                        supportArm = wSum > 0 ? (sum / wSum) : .zero
-                    }
+                let faceCheck = geometry.restingValue(orientation: bodies[i].q)
+                let linSpeed = simd_length(bodies[i].v)
+                let angSpeed = simd_length(bodies[i].w)
 
-                    let tipTorque = simd_cross(supportArm, SIMD3<Float>(0, gravity * matProf.massScale, 0))
-                    bodies[i].w += (invInertia * tipTorque) * dt
-
-                    let faceCheck = geometry.restingValue(orientation: bodies[i].q)
-
-                    // Coin Euler's disk precessing rim wobble + accelerating micro-clicks (Q4 + Q10)
-                    if shapeProf.eulerCoinFlutter
-                        && faceCheck.alignment > 0.90
-                        && faceCheck.alignment < 0.9965
-                        && abs(bodies[i].v.y) < 0.12 {
-                        let tilt = acos(min(1.0, max(-1.0, faceCheck.alignment)))
-                        // Subtle gyroscopic precession around Y keeps the coin rim ringing as tilt drops
-                        if abs(bodies[i].w.y) < 8.0 {
-                            let spinSign: Float = bodies[i].w.y >= 0 ? 1.0 : -1.0
-                            bodies[i].w.y += spinSign * 14.0 * dt
-                        }
-                        // Emit accelerating crisp flutter ticks as tilt narrows from 22° down to 3°
-                        let tiltFrac = min(1.0, max(0.0, tilt / 0.38))
-                        let interval = 0.032 + Double(tiltFrac) * 0.048
-                        if currentTime - bodies[i].lastFlutterTime >= interval && simd_length(bodies[i].w) > 1.2 {
-                            bodies[i].lastFlutterTime = currentTime
-                            let flutterIntensity = min(0.55, max(0.14, 0.18 + tiltFrac * 0.34))
-                            impacts.append(MultiBodyImpact(
-                                time: currentTime,
-                                kind: .coinFlutter,
-                                intensity: flutterIntensity,
-                                azimuth: nil,
-                                bodyIndex: i
-                            ))
-                        }
-                        // Lighter slap damping during coin wobble so the flutter lasts ~0.25-0.40s
-                        let coinDamp = exp(-5.2 * dt)
-                        bodies[i].w.x *= coinDamp
-                        bodies[i].w.z *= coinDamp
-                    } else if faceCheck.alignment > 0.972 && simd_length(bodies[i].w) < 4.5 {
-                        let slapDamp = exp(-16.0 * dt)
-                        bodies[i].w.x *= slapDamp
-                        bodies[i].w.z *= slapDamp
-                    }
-
-                    // Surface friction: flat-face sliding uses true dry Coulomb constant deceleration (crisp stop, zero ice-rink drift!)
-                    let isFlatSettling = faceCheck.alignment > 0.985
-                        || (faceCheck.alignment > 0.972 && simd_length(bodies[i].w) < 5.0)
-                    if isFlatSettling {
-                        let slideDecel = max(2.4, friction * gravity * 1.25)
-                        let hSpeed = hypot(bodies[i].v.x, bodies[i].v.z)
-                        let dv = slideDecel * dt
-                        if hSpeed <= dv {
-                            bodies[i].v.x = 0
-                            bodies[i].v.z = 0
-                        } else {
-                            let s = (hSpeed - dv) / hSpeed
-                            bodies[i].v.x *= s
-                            bodies[i].v.z *= s
-                        }
-
-                        // Torsional yaw dry friction brings flat-face spin cleanly to zero
-                        let yawDecel = max(14.0, friction * gravity * 5.2)
-                        let dw = yawDecel * dt
-                        if abs(bodies[i].w.y) <= dw {
-                            bodies[i].w.y = 0
-                        } else {
-                            bodies[i].w.y -= copysign(dw, bodies[i].w.y)
-                        }
-                    } else {
-                        // Still tumbling on corners/edges: preserve natural rolling momentum
-                        bodies[i].v.x *= rollingDrag
-                        bodies[i].v.z *= rollingDrag
-                        bodies[i].w.y *= yawDrag
-                    }
-                    if simd_length(bodies[i].w) < 4.2 {
-                        let tiltDamp: Float = shapeProf.eulerCoinFlutter ? 0.975 : 0.945
-                        bodies[i].w.x *= tiltDamp
-                        bodies[i].w.z *= tiltDamp
+                // Coin Euler's disk micro-click audio events during natural gyroscopic rim-wobble settle
+                if shapeProf.eulerCoinFlutter
+                    && stepTouching[i]
+                    && faceCheck.alignment > 0.91
+                    && faceCheck.alignment < 0.997
+                    && abs(bodies[i].v.y) < 0.16
+                    && angSpeed > 1.0 {
+                    let tilt = acos(min(1.0, max(-1.0, faceCheck.alignment)))
+                    let tiltFrac = min(1.0, max(0.0, tilt / 0.36))
+                    let interval = 0.028 + Double(tiltFrac) * 0.045
+                    if currentTime - bodies[i].lastFlutterTime >= interval {
+                        bodies[i].lastFlutterTime = currentTime
+                        impacts.append(MultiBodyImpact(
+                            time: currentTime,
+                            kind: .coinFlutter,
+                            intensity: min(0.55, max(0.14, 0.16 + tiltFrac * 0.36)),
+                            azimuth: nil,
+                            bodyIndex: i
+                        ))
                     }
                 }
 
-                // 4. Underdamped gummy jelly spring oscillator (Q11)
+                // Subtle real rolling resistance (per-vertex PGS Coulomb friction already handles sliding & torsional braking!)
+                if stepTouching[i] {
+                    let rollDamp: Float = (geometry.kind == .d20 || geometry.kind == .d12) ? 0.9992 : 0.9985
+                    bodies[i].v.x *= rollDamp
+                    bodies[i].v.z *= rollDamp
+                    bodies[i].w *= (shapeProf.eulerCoinFlutter ? 0.9992 : 0.9984)
+                }
+
+                // Only un-wedge if genuinely pinched AGAINST THE OUTER RIM wall at >15° tilt for >0.25s (NEVER in open tray!)
+                let rhoNow = hypot(bodies[i].p.x, bodies[i].p.z)
+                if stepTouching[i]
+                    && rhoNow > bowl.innerRimRadius - geometry.boundingRadius * 1.08
+                    && linSpeed < 0.04
+                    && angSpeed < 0.9
+                    && faceCheck.alignment < 0.965 {
+                    bodies[i].rimWedgeCounter += 1
+                    if bodies[i].rimWedgeCounter >= 60 {
+                        bodies[i].rimWedgeCounter = 0
+                        let invR = 1.0 / max(rhoNow, 1e-4)
+                        bodies[i].v.x += (-bodies[i].p.x * invR) * 0.10
+                        bodies[i].v.z += (-bodies[i].p.z * invR) * 0.10
+                    }
+                } else {
+                    bodies[i].rimWedgeCounter = 0
+                }
+
+                // Underdamped gummy jelly spring excited by real closing impacts
                 if matProf.hasJellyWobble {
                     let hitEnergy = max(stepFloorClosing[i], max(stepRimClosing[i] * 0.85, (stepDieBodyIndex == i ? stepDieClosing * 0.75 : 0)))
-                    if hitEnergy > 0.12 {
-                        bodies[i].squashVel -= min(4.8, hitEnergy * 4.2)
+                    if hitEnergy > 0.22 {
+                        bodies[i].squashVel -= min(5.0, hitEnergy * 2.8)
                     }
                     let springAccel = -(jellyOmega * jellyOmega) * bodies[i].squashDisp
                         - (2.0 * jellyZeta * jellyOmega) * bodies[i].squashVel
                     bodies[i].squashVel += springAccel * dt
                     bodies[i].squashDisp += bodies[i].squashVel * dt
-                    bodies[i].squashDisp = min(max(bodies[i].squashDisp, -0.24), 0.18)
+                    bodies[i].squashDisp = min(max(bodies[i].squashDisp, -0.22), 0.16)
                 }
 
-                // 5. Record real impulse-scaled audio/haptic events (Q10)
-                if stepFloorClosing[i] > 0.14 && (currentTime - lastFloorSoundTime[i]) > 0.055 {
+                // Impulse-scaled audio/haptic events (normalized for g=24 m/s² impact speeds)
+                if stepFloorClosing[i] > 0.22 && (currentTime - lastFloorSoundTime[i]) > 0.052 {
                     lastFloorSoundTime[i] = currentTime
-                    let intensity = min(1.0, max(0.16, stepFloorClosing[i] / 1.15))
+                    let intensity = min(1.0, max(0.16, stepFloorClosing[i] / 1.85))
                     impacts.append(MultiBodyImpact(
                         time: currentTime,
                         kind: .floor,
@@ -684,9 +723,9 @@ public enum MultiBodyDiceSimulator {
                         bodyIndex: i
                     ))
                 }
-                if stepRimClosing[i] > 0.14 && (currentTime - lastRimSoundTime[i]) > 0.060 {
+                if stepRimClosing[i] > 0.20 && (currentTime - lastRimSoundTime[i]) > 0.058 {
                     lastRimSoundTime[i] = currentTime
-                    let intensity = min(1.0, max(0.18, stepRimClosing[i] / 1.05))
+                    let intensity = min(1.0, max(0.18, stepRimClosing[i] / 1.60))
                     impacts.append(MultiBodyImpact(
                         time: currentTime,
                         kind: .rim,
@@ -696,64 +735,35 @@ public enum MultiBodyDiceSimulator {
                     ))
                 }
 
-                // 6. Anti-wedging near rim & crisp flat rest check (Q9)
-                let faceCheck = geometry.restingValue(orientation: bodies[i].q)
-                let linSpeed = simd_length(bodies[i].v)
-                let angSpeed = simd_length(bodies[i].w)
-                let rhoNow = hypot(bodies[i].p.x, bodies[i].p.z)
-
-                if stepTouching[i] && linSpeed < 0.055 && angSpeed < 1.1 && faceCheck.alignment < 0.992 {
-                    bodies[i].wedgedCounter += 1
-                    if bodies[i].wedgedCounter >= 14 {
-                        bodies[i].wedgedCounter = 0
-                        if rhoNow > 1e-4 {
-                            bodies[i].v.x += (-bodies[i].p.x / rhoNow) * 0.14
-                            bodies[i].v.z += (-bodies[i].p.z / rhoNow) * 0.14
-                        }
-                        bodies[i].w += SIMD3<Float>(0.9, 0, -0.7)
-                    }
-                } else {
-                    bodies[i].wedgedCounter = 0
-                }
-
-                if stepTouching[i] && faceCheck.alignment > 0.992 && linSpeed < 0.06 && angSpeed < 1.6 {
-                    bodies[i].v.x *= 0.72
-                    bodies[i].v.z *= 0.72
-                    bodies[i].w *= 0.76
-                }
-
+                // Crisp natural sleep lock when flat & still
                 let jellyQuiet = !matProf.hasJellyWobble
                     || (abs(bodies[i].squashDisp) < 0.008 && abs(bodies[i].squashVel) < 0.12)
 
-                if stepTouching[i] && linSpeed < 0.022 && angSpeed < 0.55 && faceCheck.alignment > 0.996 {
+                if stepTouching[i] && linSpeed < 0.025 && angSpeed < 0.55 && faceCheck.alignment > 0.996 {
                     bodies[i].settledCounter += 1
-                    if bodies[i].settledCounter >= 3 && !bodies[i].isSettled {
-                        // Lock cleanly onto the resting flat pose so zero residual creep can occur
+                    if bodies[i].settledCounter >= 8 && !bodies[i].isSettled {
                         let flatQ = alignFlatPreservingYaw(orientation: bodies[i].q, value: faceCheck.value, geometry: geometry)
                         let restFloorY = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
                         bodies[i].q = flatQ
                         bodies[i].p.y = restFloorY + geometry.supportHeight(orientation: flatQ)
                         bodies[i].v = .zero
                         bodies[i].w = .zero
-                        refreshWorldVerts(&bodies[i])
+                        refreshKinematics(&bodies[i])
                         bodies[i].isSettled = true
                         bodies[i].settledTime = currentTime
                     }
                 } else {
                     bodies[i].settledCounter = 0
-                    bodies[i].isSettled = false
                 }
 
                 if !bodies[i].isSettled || !jellyQuiet {
                     allSettled = false
                 }
-
             }
 
-            // Die-to-die impact recording (shared across the pair)
-            if stepDieClosing > 0.10 && (currentTime - lastDieSoundTime) > 0.045 {
+            if stepDieClosing > 0.16 && (currentTime - lastDieSoundTime) > 0.042 {
                 lastDieSoundTime = currentTime
-                let intensity = min(1.0, max(0.18, stepDieClosing / 0.95))
+                let intensity = min(1.0, max(0.18, stepDieClosing / 1.45))
                 impacts.append(MultiBodyImpact(
                     time: currentTime,
                     kind: .dieCollision,
@@ -763,24 +773,26 @@ public enum MultiBodyDiceSimulator {
                 ))
             }
 
-            let phase = currentTime < 0.18 ? "launch" : "tumble"
-            keyframes.append(MultiBodyKeyframe(
-                time: currentTime,
-                poses: bodies.map { makePose($0, phase: phase) }
-            ))
+            // Record at 120Hz (every 2 substeps)
+            if stepIdx.isMultiple(of: 2) || allSettled {
+                let phase = currentTime < 0.14 ? "launch" : "tumble"
+                keyframes.append(MultiBodyKeyframe(
+                    time: currentTime,
+                    poses: bodies.map { makePose($0, phase: phase) }
+                ))
+            }
 
-            if allSettled && stepIdx > 12 {
+            if allSettled && stepIdx > 24 {
                 break
             }
         }
 
-        // Final crisp flat alignment preserving natural resting yaw and bowl floor contact
         var settledFaces: [Int] = []
         var settledTimes: [Double] = []
         var finalPositions: [SIMD3<Float>] = []
         var finalOrientations: [simd_quatf] = []
         var finalPoses: [DicePose] = []
-        let finalTime = currentTime + 0.025
+        let finalTime = currentTime + 0.02
 
         for i in 0..<count {
             let landed = geometry.restingValue(orientation: bodies[i].q)

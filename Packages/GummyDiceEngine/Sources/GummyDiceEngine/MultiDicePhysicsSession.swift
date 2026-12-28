@@ -153,36 +153,36 @@ public final class MultiDicePhysicsSession {
             var linVel = SIMD3<Float>.zero
             var angVel = SIMD3<Float>.zero
 
+            // Realistic hand-toss kinematics for g = 16.5 m/s² (~0.8–1.9s lively tabletop throws)
             switch input {
             case .tapOrShake:
-                let energy = Float.random(in: 0.72...1.24, using: &rng)
-                let vy = Float.random(in: 0.74...1.06, using: &rng) * energy * shapeProf.upwardBoost * hopMassFactor
-                let horizSpeed = Float.random(in: 0.22...0.58, using: &rng) * energy
-                // Bias throw slightly inward if currently near the rim, with natural angular spread
+                let energy = Float.random(in: 0.84...1.24, using: &rng)
+                let vy = Float.random(in: 1.55...2.15, using: &rng) * energy * shapeProf.upwardBoost * hopMassFactor
+                let horizSpeed = Float.random(in: 0.62...1.28, using: &rng) * energy
                 let rho = simd_length(pose.positionXZ)
                 let baseAngle: Float
                 if rho > bowl.innerRimRadius * 0.45 {
                     let inward = atan2(-pose.positionXZ.y, -pose.positionXZ.x)
-                    baseAngle = inward + Float.random(in: -0.95...0.95, using: &rng)
+                    baseAngle = inward + Float.random(in: -0.90...0.90, using: &rng)
                 } else {
                     baseAngle = Float.random(in: 0...(2.0 * .pi), using: &rng)
                 }
                 linVel = SIMD3<Float>(cos(baseAngle) * horizSpeed, vy, sin(baseAngle) * horizSpeed)
 
-                let spinMag = Float.random(in: 30...54, using: &rng) * energy * shapeProf.spinBoost
+                let spinMag = Float.random(in: 40...68, using: &rng) * energy * shapeProf.spinBoost
                 let axis = randomTumbleAxis(using: &rng, preferHorizontal: kind == .coin)
                 angVel = axis * spinMag
 
             case .flick(let velocityXZ, _):
                 let rawSpeed = simd_length(velocityXZ)
-                let clampedSpeed = min(max(rawSpeed, 0.20), 1.75)
+                let clampedSpeed = min(max(rawSpeed * 1.45, 0.36), 2.55)
                 let dirXZ: SIMD2<Float> = rawSpeed > 1e-4 ? (velocityXZ / rawSpeed) : SIMD2<Float>(0, -1)
-                let speedNorm = min(1.0, clampedSpeed / 1.45)
+                let speedNorm = min(1.0, clampedSpeed / 2.05)
 
-                // Micro-perturbation preserves causal direction while preventing mechanical repeatability (Q5)
-                let jitterX = Float.random(in: -0.03...0.03, using: &rng)
-                let jitterZ = Float.random(in: -0.03...0.03, using: &rng)
-                let vy = (0.30 + speedNorm * 0.88) * shapeProf.upwardBoost * hopMassFactor
+                // Micro-perturbation preserves causal direction while preventing mechanical repeatability
+                let jitterX = Float.random(in: -0.04...0.04, using: &rng)
+                let jitterZ = Float.random(in: -0.04...0.04, using: &rng)
+                let vy = (0.58 + speedNorm * 1.65) * shapeProf.upwardBoost * hopMassFactor
                 linVel = SIMD3<Float>(
                     dirXZ.x * clampedSpeed + jitterX,
                     vy,
@@ -191,23 +191,23 @@ public final class MultiDicePhysicsSession {
 
                 // Natural forward roll axis perpendicular to flick direction: `(dirZ, 0, -dirX)`
                 let rollAxis = SIMD3<Float>(dirXZ.y, 0, -dirXZ.x)
-                let rollSpin = (14.0 + speedNorm * 44.0) * shapeProf.spinBoost
+                let rollSpin = (20.0 + speedNorm * 56.0) * shapeProf.spinBoost
                 let microSpin = SIMD3<Float>(
-                    Float.random(in: -2.2...2.2, using: &rng),
-                    Float.random(in: -5.5...5.5, using: &rng),
-                    Float.random(in: -2.2...2.2, using: &rng)
+                    Float.random(in: -2.4...2.4, using: &rng),
+                    Float.random(in: -6.0...6.0, using: &rng),
+                    Float.random(in: -2.4...2.4, using: &rng)
                 )
                 angVel = rollAxis * rollSpin + microSpin
 
             case .chargeRelease(let rawPower, _):
                 let p = min(max(rawPower, 0.0), 1.0)
-                let power = 0.78 + p * 0.85
-                let vy = (0.86 + p * 0.56) * shapeProf.upwardBoost * hopMassFactor
-                let horizSpeed = (0.34 + p * 0.78) * Float.random(in: 0.85...1.15, using: &rng)
+                let power = 0.90 + p * 0.60
+                let vy = (1.85 + p * 0.95) * shapeProf.upwardBoost * hopMassFactor
+                let horizSpeed = (0.82 + p * 1.35) * Float.random(in: 0.85...1.15, using: &rng)
                 let angle = Float.random(in: 0...(2.0 * .pi), using: &rng)
                 linVel = SIMD3<Float>(cos(angle) * horizSpeed, vy, sin(angle) * horizSpeed)
 
-                let spinMag = (38.0 + p * 34.0) * power * shapeProf.spinBoost
+                let spinMag = (50.0 + p * 38.0) * power * shapeProf.spinBoost
                 let axis = randomTumbleAxis(using: &rng, preferHorizontal: kind == .coin)
                 angVel = axis * spinMag
             }

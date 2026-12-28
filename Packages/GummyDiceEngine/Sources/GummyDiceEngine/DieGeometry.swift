@@ -348,6 +348,7 @@ public struct DieGeometry: Sendable {
             ))
         }
 
+        // Exact solid regular tetrahedron inertia: I = (2/15) m R^2 -> invI = 7.5 / R^2
         return DieGeometry(
             kind: .d4,
             size: edgeLength,
@@ -356,7 +357,7 @@ public struct DieGeometry: Sendable {
             faces: faces,
             boundingRadius: rVis,
             visualCircumradius: rVis,
-            invInertia: 2.5 / (rVis * rVis)
+            invInertia: 7.5 / (rVis * rVis)
         )
     }
 
@@ -388,6 +389,7 @@ public struct DieGeometry: Sendable {
         }
 
         let faces = assignOppositePairValues(rawFaces: rawFaces)
+        // Exact solid regular octahedron inertia: I = (1/5) m R^2 -> invI = 5.0 / R^2
         return DieGeometry(
             kind: .d8,
             size: edgeLength,
@@ -396,7 +398,7 @@ public struct DieGeometry: Sendable {
             faces: faces,
             boundingRadius: rVis,
             visualCircumradius: rVis,
-            invInertia: 2.5 / (rVis * rVis)
+            invInertia: 5.0 / (rVis * rVis)
         )
     }
 
@@ -454,6 +456,7 @@ public struct DieGeometry: Sendable {
         }
 
         let faces = assignOppositePairValues(rawFaces: rawFaces)
+        // Exact solid regular icosahedron inertia: I ≈ 0.30 m R^2 -> invI = 3.3 / R^2
         return DieGeometry(
             kind: .d20,
             size: edgeLength,
@@ -462,7 +465,7 @@ public struct DieGeometry: Sendable {
             faces: faces,
             boundingRadius: rVis,
             visualCircumradius: rVis,
-            invInertia: 2.5 / (rVis * rVis)
+            invInertia: 3.3 / (rVis * rVis)
         )
     }
 
@@ -489,6 +492,7 @@ public struct DieGeometry: Sendable {
         }
 
         let faces = assignOppositePairValues(rawFaces: rawFaces)
+        // Exact solid regular dodecahedron inertia: I ≈ 0.30 m R^2 -> invI = 3.3 / R^2
         return DieGeometry(
             kind: .d12,
             size: edgeLength,
@@ -497,7 +501,7 @@ public struct DieGeometry: Sendable {
             faces: faces,
             boundingRadius: rVis,
             visualCircumradius: rVis,
-            invInertia: 2.5 / (rVis * rVis)
+            invInertia: 3.3 / (rVis * rVis)
         )
     }
 

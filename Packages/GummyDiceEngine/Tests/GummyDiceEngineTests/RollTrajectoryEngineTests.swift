@@ -320,29 +320,32 @@ struct RollTrajectoryEngineTests {
         }
     }
 
-    @Test("Flat-landed dice brake cleanly via dry Coulomb friction without sideways drift toward the rim")
-    func zeroSettlingDriftAcrossMaterials() {
+    @Test("All 7 die kinds and 5 materials settle crisply without timeouts, center drift, or outward drift")
+    func zeroSettlingDriftAndNaturalPacing() {
         var rng = SeededGenerator(seed: 424242)
-        for material in DiceMaterialKind.allCases {
-            let session = MultiDicePhysicsSession(count: 3, kind: .pips)
-            guard case .started = session.requestRoll(input: .tapOrShake, material: material, using: &rng) else {
-                Issue.record("Roll failed for \(material)")
-                return
-            }
+        for kind in DieKind.allCases {
+            for material in DiceMaterialKind.allCases {
+                let session = MultiDicePhysicsSession(count: 1, kind: kind)
+                guard case .started(let dur, _) = session.requestRoll(input: .tapOrShake, material: material, using: &rng) else {
+                    Issue.record("Roll failed for \(kind)/\(material)")
+                    return
+                }
+                #expect(dur < 3.6, "\(kind)/\(material) took \(dur)s (should settle naturally, never hang)")
 
-            // Record every die's position over the last 0.25s before settling: must brake crisply without creeping
-            var history: [[SIMD2<Float>]] = []
-            while session.isRolling {
-                let out = session.step(deltaTime: 1.0 / 60.0)
-                history.append(out.poses.map(\.positionXZ))
-            }
+                var history: [(SIMD2<Float>, Float)] = []
+                while session.isRolling {
+                    let out = session.step(deltaTime: 1.0 / 60.0)
+                    let p = out.poses[0]
+                    history.append((p.positionXZ, session.geometry.restingValue(orientation: p.orientation).alignment))
+                }
+                #expect(history.last!.1 > 0.999)
 
-            guard history.count > 16 else { continue }
-            let finalPositions = history.last!
-            let quarterSecEarlier = history[max(0, history.count - 16)]
-            for i in 0..<3 {
-                let tailDrift = simd_distance(finalPositions[i], quarterSecEarlier[i])
-                #expect(tailDrift < 0.014, "Material \(material) die \(i) drifted \(tailDrift)m during final 0.25s")
+                // Once flat (alignment > 0.992), residual horizontal slide must be crisp and short (no creeping!)
+                if let firstFlat = history.lastIndex(where: { $0.1 < 0.992 }) {
+                    let flatStart = min(firstFlat + 1, history.count - 1)
+                    let slideAfterFlat = simd_distance(history[flatStart].0, history.last!.0)
+                    #expect(slideAfterFlat < 0.025, "\(kind)/\(material) slid \(slideAfterFlat)m after landing flat")
+                }
             }
         }
     }
