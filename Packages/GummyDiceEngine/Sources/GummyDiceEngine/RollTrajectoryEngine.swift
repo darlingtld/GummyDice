@@ -108,6 +108,7 @@ public final class RollTrajectoryEngine {
     public let edgeLength: Float
     public let cornerRadius: Float
     public let dishRadius: Float
+    public let maxSwayFraction: Float
     public let mistapGuardSeconds: Double
 
     public private(set) var activePlan: RollPlan?
@@ -125,12 +126,14 @@ public final class RollTrajectoryEngine {
         edgeLength: Float = 0.06,
         cornerRadius: Float = 0.015,
         dishRadius: Float = 0.0888,
+        maxSwayFraction: Float = MultiDiceLayout.maxSwayFraction,
         initialFace: Int = 6,
         mistapGuardSeconds: Double = 0.25
     ) {
         self.edgeLength = edgeLength
         self.cornerRadius = cornerRadius
         self.dishRadius = dishRadius
+        self.maxSwayFraction = maxSwayFraction
         self.lastSettledFace = initialFace
         self.mistapGuardSeconds = mistapGuardSeconds
         let q = RoundedCubeMath.targetFaceUpQuaternion(face: initialFace)
@@ -394,8 +397,9 @@ public final class RollTrajectoryEngine {
             ? simd_normalize(randDir * 0.55 + simd_normalize(toCenter) * 0.75)
             : randDir
 
-        // Compact sway limit (~1.7 - 2.2 cm around center) while allowing vigorous multi-revolution tumbling!
-        let maxSway = edgeLength * Float.random(in: 0.28...0.36, using: &rng)
+        // Compact sway limit around home while allowing vigorous multi-revolution tumbling!
+        let minSway = min(0.28, maxSwayFraction * 0.78)
+        let maxSway = edgeLength * Float.random(in: minSway...maxSwayFraction, using: &rng)
 
         switch style {
         case .cornerDrop:

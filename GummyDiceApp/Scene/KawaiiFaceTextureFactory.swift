@@ -105,9 +105,18 @@ enum KawaiiFaceTextureFactory {
     }
 
     @MainActor
+    private static var faceTextureCache: [String: TextureResource] = [:]
+
+    @MainActor
     static func makeTexture(face: Int, theme: DiceFlavorTheme) throws -> TextureResource {
+        let key = "kawaii_face_\(theme.id)_\(face)"
+        if let cached = faceTextureCache[key] {
+            return cached
+        }
         let cgImage = renderFaceCGImage(face: face, theme: theme)
-        return try TextureResource(image: cgImage, withName: "kawaii_face_\(theme.id)_\(face)", options: .init(semantic: .color))
+        let tex = try TextureResource(image: cgImage, withName: key, options: .init(semantic: .color))
+        faceTextureCache[key] = tex
+        return tex
     }
 
     static func renderFaceCGImage(face: Int, theme: DiceFlavorTheme, pixelSize: Int = 512) -> CGImage {

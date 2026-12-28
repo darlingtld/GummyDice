@@ -19,10 +19,14 @@ final class GummyDiceEntityRig {
 
     let edgeLength: Float
     let cornerRadius: Float
+    /// Home XZ position on the dish; physics poses are relative to it.
+    let homeOffset: SIMD2<Float>
+    private var faceThemeID: String?
 
-    init(edgeLength: Float = 0.06, cornerRadius: Float = 0.015, theme: DiceFlavorTheme, isDarkMode: Bool) {
+    init(edgeLength: Float, cornerRadius: Float, homeOffset: SIMD2<Float>, theme: DiceFlavorTheme, isDarkMode: Bool) {
         self.edgeLength = edgeLength
         self.cornerRadius = cornerRadius
+        self.homeOffset = homeOffset
 
         let shellMesh = MeshResource.generateBox(size: edgeLength, cornerRadius: cornerRadius)
         let coreMesh = MeshResource.generateBox(size: edgeLength * 0.48, cornerRadius: cornerRadius * 0.48)
@@ -102,6 +106,10 @@ final class GummyDiceEntityRig {
         // Inner core hidden under opaque shell so zero hard box silhouettes compete with pips
         coreEntity.isEnabled = false
 
+        // Face textures depend only on the theme; skip rebuilding them on appearance or glow updates
+        guard faceThemeID != theme.id else { return }
+        faceThemeID = theme.id
+
         // Kawaii Face Pips textures (strict back-face culling so opposite faces never bleed through)
         for face in 1...6 {
             guard let faceEntity = faceEntities[face] else { continue }
@@ -117,7 +125,7 @@ final class GummyDiceEntityRig {
     }
 
     func applyPose(_ pose: DicePose, materialKind: DiceMaterialKind = .gummy) {
-        rootXZ.position = SIMD3<Float>(pose.positionXZ.x, 0, pose.positionXZ.y)
+        rootXZ.position = SIMD3<Float>(pose.positionXZ.x + homeOffset.x, 0, pose.positionXZ.y + homeOffset.y)
         squashPivot.scale = materialKind == .wood ? SIMD3<Float>(repeating: 1) : pose.scale
         liftNode.position = SIMD3<Float>(0, pose.elevationY, 0)
         rotNode.orientation = pose.orientation
@@ -139,11 +147,19 @@ private struct GummyParticle {
 @MainActor
 @Observable
 final class GummyDiceSceneController {
-    let engine = RollTrajectoryEngine(edgeLength: 0.06, cornerRadius: 0.015, dishRadius: 0.0888, initialFace: 6)
+    let dishRadius: Float = 0.0888
 
     // Observable UI state
     var hasEverRolled: Bool = false
     var isRolling: Bool = false
+    private(set) var diceCount: Int = 1
+
+    // One independent physics engine + entity rig per die
+    private var layout = MultiDiceLayout.layout(count: 1)
+    private var engines: [RollTrajectoryEngine] = []
+    private var rigs: [GummyDiceEntityRig] = []
+    private var rollOutcomes: [SettledOutcome?] = []
+    private let diceRoot = Entity()
 
     // Runtime preferences synced from SwiftUI @AppStorage
     var currentTheme: DiceFlavorTheme = .strawberry
@@ -154,7 +170,7 @@ final class GummyDiceSceneController {
 
     // RealityKit scene nodes
     let sceneRoot = Entity()
-    private(set) var dieRig: GummyDiceEntityRig?
+    private var cameraEntity: PerspectiveCamera?
     private var dishEntity: ModelEntity?
     private var dishRimEntity: ModelEntity?
     private var rippleRingEntity: ModelEntity?
@@ -182,17 +198,8 @@ final class GummyDiceSceneController {
         // 1. 70° Overhead PerspectiveCamera (Elevation 70°, Azimuth 8°, crisp top-face + full frosted dish framing)
         let camera = PerspectiveCamera()
         camera.camera.fieldOfViewInDegrees = 34
-        let distance: Float = 0.375
-        let elevRad: Float = 70.0 * .pi / 180.0
-        let azimRad: Float = 8.0 * .pi / 180.0
-        let polar = (.pi / 2) - elevRad
-        let target = SIMD3<Float>(0, 0.014, 0)
-        let camPos = SIMD3<Float>(
-            target.x + distance * sin(polar) * sin(azimRad),
-            target.y + distance * cos(polar),
-            target.z + distance * sin(polar) * cos(azimRad)
-        )
-        camera.look(at: target, from: camPos, relativeTo: nil)
+        self.cameraEntity = camera
+        updateCameraFraming()
         sceneRoot.addChild(camera)
 
         // 2. Bright soft pastel studio 3-point lighting for glossy gummy highlights + grounding shadows
@@ -216,8 +223,8 @@ final class GummyDiceSceneController {
         topFill.position = SIMD3<Float>(0.02, 0.28, 0.10)
         sceneRoot.addChild(topFill)
 
-        // 3. Frosted Stage Dish (radius = 1.48 × edgeLength = 0.089m, full circle framed cleanly in portrait)
-        let dishRadius = engine.edgeLength * 1.48
+        // 3. Frosted Stage Dish (0.089m radius, full circle framed cleanly in portrait)
+        let dishRadius = self.dishRadius
         let dish = ModelEntity(mesh: .generateCylinder(height: 0.007, radius: dishRadius))
         dish.position = SIMD3<Float>(0, -0.0035, 0)
         dish.components.set(InputTargetComponent())
@@ -238,11 +245,9 @@ final class GummyDiceSceneController {
         sceneRoot.addChild(ripple)
         self.rippleRingEntity = ripple
 
-        // 4. Cute Die Rig
-        let rig = GummyDiceEntityRig(edgeLength: engine.edgeLength, cornerRadius: engine.cornerRadius, theme: theme, isDarkMode: isDarkMode)
-        rig.applyPose(engine.currentPose, materialKind: theme.materialKind)
-        sceneRoot.addChild(rig.rootXZ)
-        self.dieRig = rig
+        // 4. Cute Die Rigs (1-3 dice)
+        sceneRoot.addChild(diceRoot)
+        rebuildDice()
 
         // 5. Particle container
         sceneRoot.addChild(particleRoot)
@@ -252,10 +257,70 @@ final class GummyDiceSceneController {
         haptics.prepare()
     }
 
+    func setDiceCount(_ count: Int) {
+        let clamped = min(max(count, MultiDiceLayout.supportedCounts.lowerBound), MultiDiceLayout.supportedCounts.upperBound)
+        guard clamped != diceCount else { return }
+        diceCount = clamped
+        if isSceneBuilt {
+            rebuildDice()
+        }
+    }
+
+    private func updateCameraFraming() {
+        guard let camera = cameraEntity else { return }
+        let distance: Float = diceCount == 1 ? 0.375 : 0.425
+        let elevRad: Float = 70.0 * .pi / 180.0
+        let azimRad: Float = 8.0 * .pi / 180.0
+        let polar = (.pi / 2) - elevRad
+        let target = SIMD3<Float>(0, 0.014, 0)
+        let camPos = SIMD3<Float>(
+            target.x + distance * sin(polar) * sin(azimRad),
+            target.y + distance * cos(polar),
+            target.z + distance * sin(polar) * cos(azimRad)
+        )
+        camera.look(at: target, from: camPos, relativeTo: nil)
+    }
+
+    private func rebuildDice() {
+        updateCameraFraming()
+        for rig in rigs {
+            rig.rootXZ.removeFromParent()
+        }
+        layout = MultiDiceLayout.layout(count: diceCount)
+        let initialFaces = [6, 3, 5]
+        engines = layout.homeOffsets.indices.map { i in
+            RollTrajectoryEngine(
+                edgeLength: layout.edgeLength,
+                cornerRadius: layout.cornerRadius,
+                dishRadius: dishRadius,
+                maxSwayFraction: layout.maxSwayFraction,
+                initialFace: initialFaces[i]
+            )
+        }
+        rigs = zip(engines, layout.homeOffsets).map { engine, home in
+            let rig = GummyDiceEntityRig(
+                edgeLength: layout.edgeLength,
+                cornerRadius: layout.cornerRadius,
+                homeOffset: home,
+                theme: currentTheme,
+                isDarkMode: isDarkMode
+            )
+            rig.applyPose(engine.currentPose, materialKind: currentTheme.materialKind)
+            diceRoot.addChild(rig.rootXZ)
+            return rig
+        }
+        rollOutcomes = Array(repeating: nil, count: engines.count)
+        isRolling = false
+        haptics.stopAll()
+        clearParticles()
+    }
+
     func updateAppearance(theme: DiceFlavorTheme, isDarkMode: Bool) {
         self.currentTheme = theme
         self.isDarkMode = isDarkMode
-        dieRig?.applyTheme(theme, isDarkMode: isDarkMode, coreBoost: 0)
+        for rig in rigs {
+            rig.applyTheme(theme, isDarkMode: isDarkMode, coreBoost: 0)
+        }
 
         let isWood = theme.materialKind == .wood
         var dishMat = PhysicallyBasedMaterial()
@@ -277,19 +342,27 @@ final class GummyDiceSceneController {
     }
 
     func triggerRoll() {
-        let result = engine.requestRoll(reduceMotion: reduceMotion)
-        switch result {
-        case .ignoredMistapGuard:
+        // All dice are thrown together, so one shared mis-tap guard keeps them in sync
+        guard !engines.isEmpty,
+              !engines.contains(where: { $0.activePlan != nil && $0.elapsed < $0.mistapGuardSeconds }) else {
             return
-        case .started(let plan, let interrupted):
-            hasEverRolled = true
-            isRolling = true
-            if interrupted {
-                haptics.stopAll()
+        }
+
+        var events: [FeedbackEvent] = []
+        for engine in engines {
+            if case .started(let plan, _) = engine.requestRoll(reduceMotion: reduceMotion) {
+                events.append(contentsOf: plan.events)
             }
-            if hapticsEnabled {
-                haptics.schedule(events: plan.events, materialKind: currentTheme.materialKind)
-            }
+        }
+        hasEverRolled = true
+        isRolling = true
+        rollOutcomes = Array(repeating: nil, count: engines.count)
+
+        if hapticsEnabled {
+            events.sort { $0.time < $1.time }
+            haptics.schedule(events: events, materialKind: currentTheme.materialKind)
+        } else {
+            haptics.stopAll()
         }
     }
 
@@ -300,50 +373,76 @@ final class GummyDiceSceneController {
 
     func stepFrame(deltaTime rawDt: TimeInterval) {
         let dt = min(max(rawDt, 0), 0.05)
-        let out = engine.step(deltaTime: dt, reduceMotion: reduceMotion)
-        dieRig?.applyPose(out.pose, materialKind: currentTheme.materialKind)
+        let materialKind = currentTheme.materialKind
 
-        // Fire millisecond-accurate sound effects for any newly crossed events
-        if soundEnabled {
-            for ev in out.firedEvents {
-                audio.play(event: ev, materialKind: currentTheme.materialKind, streakCount: max(1, engine.streakCount))
+        for (i, engine) in engines.enumerated() {
+            let out = engine.step(deltaTime: dt, reduceMotion: reduceMotion)
+            rigs[i].applyPose(out.pose, materialKind: materialKind)
+
+            // Fire millisecond-accurate sound effects for any newly crossed events
+            if soundEnabled {
+                let streak = diceCount == 1 ? max(1, engine.streakCount) : 1
+                for ev in out.firedEvents {
+                    audio.play(event: ev, materialKind: materialKind, streakCount: streak)
+                }
+            }
+            if let settled = out.settledOutcome {
+                rollOutcomes[i] = settled
             }
         }
 
-        // Trigger visual easter eggs when roll settles
-        if let settled = out.settledOutcome {
+        // Trigger visual easter eggs once every die has come to rest
+        if isRolling, engines.allSatisfy({ $0.activePlan == nil }) {
             isRolling = false
-            handleSettledOutcome(settled)
+            handleSettledOutcomes()
         }
 
         updateParticles(dt: Float(dt))
         updateEffects(dt: Float(dt))
     }
 
-    private func handleSettledOutcome(_ outcome: SettledOutcome) {
-        let isDoubleStreak = outcome.streakCount == 2
-        let isTriplePlus = outcome.streakCount >= 3
+    private func handleSettledOutcomes() {
+        let settled = rollOutcomes.enumerated().compactMap { i, outcome in outcome.map { (index: i, outcome: $0) } }
+        guard !settled.isEmpty else { return }
 
-        spawnOutcomeParticles(mood: outcome.mood, multiplier: isDoubleStreak || isTriplePlus ? 1.5 : 1.0)
+        // One die: consecutive identical faces. Several dice: every die showing the same face in one throw.
+        let celebrate: Bool
+        let bigCelebrate: Bool
+        if settled.count == 1 {
+            celebrate = settled[0].outcome.streakCount >= 2
+            bigCelebrate = settled[0].outcome.streakCount >= 3
+        } else {
+            celebrate = Set(settled.map(\.outcome.face)).count == 1
+            bigCelebrate = celebrate
+        }
 
-        if isDoubleStreak || isTriplePlus {
+        clearParticles()
+        let share: Float = settled.count == 1 ? 1.0 : 0.6
+        for (i, outcome) in settled {
+            spawnOutcomeParticles(
+                mood: outcome.mood,
+                restXZ: engines[i].currentPose.positionXZ + layout.homeOffsets[i],
+                edgeLength: layout.edgeLength,
+                multiplier: (celebrate ? 1.5 : 1.0) * share
+            )
+        }
+
+        if celebrate {
             coreFlashAge = 0
         }
-        if isTriplePlus {
+        if bigCelebrate {
             rippleAge = 0
             rippleRingEntity?.isEnabled = true
         }
     }
 
-    private func spawnOutcomeParticles(mood: OutcomeMoodTier, multiplier: Float) {
-        clearParticles()
-
-        let restXZ = engine.currentPose.positionXZ
+    private func spawnOutcomeParticles(mood: OutcomeMoodTier, restXZ: SIMD2<Float>, edgeLength: Float, multiplier: Float) {
+        let sizeScale = edgeLength / MultiDiceLayout.baseEdgeLength
 
         if mood == .poutyOne {
             // 1-point pouty cute blue water droplets gently drifting upward above die's real resting position
             let dropCount = multiplier > 1.2 ? 3 : 2
-            let mesh = MeshResource.generateSphere(radius: 0.0042)
+            let mesh = MeshResource.generateSphere(radius: 0.0042 * sizeScale)
             var mat = PhysicallyBasedMaterial()
             mat.baseColor = .init(tint: UIColor(red: 0.56, green: 0.85, blue: 1.0, alpha: 1.0))
             mat.clearcoat = .init(floatLiteral: 1.0)
@@ -351,8 +450,8 @@ final class GummyDiceSceneController {
 
             for i in 0..<dropCount {
                 let entity = ModelEntity(mesh: mesh, materials: [mat])
-                let xOff = (Float(i) - Float(dropCount - 1) * 0.5) * 0.022
-                entity.position = SIMD3<Float>(restXZ.x + xOff, engine.edgeLength * 0.92, restXZ.y - 0.008)
+                let xOff = (Float(i) - Float(dropCount - 1) * 0.5) * 0.022 * sizeScale
+                entity.position = SIMD3<Float>(restXZ.x + xOff, edgeLength * 0.92, restXZ.y - 0.008 * sizeScale)
                 particleRoot.addChild(entity)
                 particles.append(GummyParticle(
                     entity: entity,
@@ -366,9 +465,9 @@ final class GummyDiceSceneController {
         }
 
         let baseCount = (mood == .luckySix) ? 18 : 9
-        let count = Int(round(Float(baseCount) * multiplier))
-        let sphereMesh = MeshResource.generateSphere(radius: mood == .luckySix ? 0.0046 : 0.0034)
-        let starMesh = MeshResource.generateBox(size: 0.0062, cornerRadius: 0.0018)
+        let count = max(1, Int(round(Float(baseCount) * multiplier)))
+        let sphereMesh = MeshResource.generateSphere(radius: (mood == .luckySix ? 0.0046 : 0.0034) * sizeScale)
+        let starMesh = MeshResource.generateBox(size: 0.0062 * sizeScale, cornerRadius: 0.0018 * sizeScale)
 
         let palette: [UIColor] = mood == .luckySix
             ? [
@@ -390,8 +489,8 @@ final class GummyDiceSceneController {
 
             let entity = ModelEntity(mesh: useStar ? starMesh : sphereMesh, materials: [mat])
             let angle = (Float(i) / Float(count)) * (.pi * 2) + Float.random(in: -0.25...0.25)
-            let speed = Float.random(in: 0.07...0.15) * (mood == .luckySix ? 1.25 : 0.85)
-            entity.position = SIMD3<Float>(restXZ.x, engine.edgeLength * 0.65, restXZ.y)
+            let speed = Float.random(in: 0.07...0.15) * (mood == .luckySix ? 1.25 : 0.85) * sizeScale
+            entity.position = SIMD3<Float>(restXZ.x, edgeLength * 0.65, restXZ.y)
             particleRoot.addChild(entity)
 
             particles.append(GummyParticle(
@@ -436,12 +535,12 @@ final class GummyDiceSceneController {
         if coreFlashAge >= 0 {
             coreFlashAge += dt
             let duration: Float = 0.65
+            let boost: Float = coreFlashAge >= duration ? 0 : sin((coreFlashAge / duration) * .pi)
             if coreFlashAge >= duration {
                 coreFlashAge = -1
-                dieRig?.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: 0)
-            } else {
-                let boost = sin((coreFlashAge / duration) * .pi)
-                dieRig?.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: boost)
+            }
+            for rig in rigs {
+                rig.applyTheme(currentTheme, isDarkMode: isDarkMode, coreBoost: boost)
             }
         }
 

@@ -5,6 +5,7 @@ struct ContentView: View {
     @AppStorage("gummyDice.flavorID") private var flavorID: String = DiceFlavorTheme.strawberry.id
     @AppStorage("gummyDice.soundEnabled") private var soundEnabled: Bool = true
     @AppStorage("gummyDice.hapticsEnabled") private var hapticsEnabled: Bool = true
+    @AppStorage("gummyDice.diceCount") private var diceCount: Int = 1
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -74,6 +75,7 @@ struct ContentView: View {
         }
         .onChange(of: soundEnabled) { _, _ in syncPreferences() }
         .onChange(of: hapticsEnabled) { _, _ in syncPreferences() }
+        .onChange(of: diceCount) { _, _ in syncPreferences() }
         .onChange(of: reduceMotion) { _, _ in syncPreferences() }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -94,6 +96,7 @@ struct ContentView: View {
 
     private var topRightControls: some View {
         HStack {
+            diceCountPicker
             Spacer()
             HStack(spacing: 10) {
                 toggleCircleButton(
@@ -113,6 +116,40 @@ struct ContentView: View {
             }
         }
         .padding(.top, 8)
+    }
+
+    private var diceCountPicker: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(MultiDiceLayout.supportedCounts), id: \.self) { count in
+                let isSelected = count == diceCount
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.74)) {
+                        diceCount = count
+                    }
+                } label: {
+                    Image(systemName: "die.face.\(count).fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(
+                            isSelected
+                                ? (isDarkMode ? Color.white : activeTheme.pipAccentColor.swiftUIColor)
+                                : (isDarkMode ? Color.white.opacity(0.38) : Color.black.opacity(0.28))
+                        )
+                        .scaleEffect(isSelected ? 1.1 : 0.92)
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("一次扔 \(count) 个骰子")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 40)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.white.opacity(isDarkMode ? 0.16 : 0.72), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(isDarkMode ? 0.25 : 0.06), radius: 8, y: 3)
     }
 
     private func toggleCircleButton(
@@ -210,6 +247,7 @@ struct ContentView: View {
         controller.soundEnabled = soundEnabled
         controller.hapticsEnabled = hapticsEnabled
         controller.reduceMotion = reduceMotion
+        controller.setDiceCount(diceCount)
     }
 }
 

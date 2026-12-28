@@ -221,8 +221,8 @@ final class JellyAudioSynthesizer {
                     woodBuffers[kind] = wBuf
                 }
             }
-            // Small 4-voice polyphonic pool so overlapping bounces + chimes never clip
-            for _ in 0..<4 {
+            // 8-voice polyphonic pool so up to 3 dice clacking at once never cut each other off
+            for _ in 0..<8 {
                 let player = AVAudioPlayerNode()
                 let pitch = AVAudioUnitTimePitch()
                 engine.attach(player)

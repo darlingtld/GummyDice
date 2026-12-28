@@ -196,6 +196,48 @@ struct RollTrajectoryEngineTests {
         }
     }
 
+    @Test("Multi-dice layouts keep every pair of homes beyond the no-contact clearance and inside the dish")
+    func multiDiceLayoutClearance() {
+        for count in MultiDiceLayout.supportedCounts {
+            let layout = MultiDiceLayout.layout(count: count)
+            #expect(layout.homeOffsets.count == count)
+            let clearance = MultiDiceLayout.clearanceDistance(edgeLength: layout.edgeLength, swayFraction: layout.maxSwayFraction)
+            for i in 0..<count {
+                for j in (i + 1)..<count {
+                    #expect(simd_distance(layout.homeOffsets[i], layout.homeOffsets[j]) >= clearance)
+                }
+                let outerReach = simd_length(layout.homeOffsets[i])
+                    + MultiDiceLayout.boundingRadius(edgeLength: layout.edgeLength)
+                    + layout.maxSwayFraction * layout.edgeLength
+                #expect(outerReach <= 0.0888, "Dice must stay strictly inside the frosted dish")
+            }
+        }
+    }
+
+    @Test("Scaled multi-dice engines never sway past the layout bound and land on their fair target faces")
+    func scaledEngineSwayStaysWithinLayoutBound() {
+        let layout = MultiDiceLayout.layout(count: 3)
+        var rng = SeededGenerator(seed: 31337)
+        let engine = RollTrajectoryEngine(
+            edgeLength: layout.edgeLength,
+            cornerRadius: layout.cornerRadius,
+            maxSwayFraction: layout.maxSwayFraction
+        )
+        let bound = layout.maxSwayFraction * layout.edgeLength + 1e-5
+
+        for _ in 0..<25 {
+            guard case .started(let plan, _) = engine.requestRoll(using: &rng) else {
+                Issue.record("Roll failed to start")
+                return
+            }
+            for kf in plan.keyframes {
+                #expect(hypot(kf.position.x, kf.position.z) <= bound)
+            }
+            let out = engine.step(deltaTime: plan.duration + 0.05)
+            #expect(RigidBodyDiceSimulator.topFace(for: out.pose.orientation).face == plan.targetFace)
+        }
+    }
+
     @Test("All built-in varieties include 4 gummy flavors plus mapleWood with wood materialKind")
     func flavorVarietiesIncludeMapleWood() {
         #expect(DiceFlavorTheme.allFlavors.count == 5)
