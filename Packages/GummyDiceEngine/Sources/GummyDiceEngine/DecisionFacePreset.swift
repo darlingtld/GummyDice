@@ -16,7 +16,7 @@ public enum DecisionFacePreset: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    public static let foodFaces: [String] = ["火锅", "烤鱼", "日料", "烧烤", "川菜", "粉面"]
+    public static let foodFaces: [String] = ["火锅", "烤鱼", "日料", "烧烤", "想吃什么就吃什么", "不吃"]
     public static let fateFaces: [String] = ["冲鸭", "稳住", "再想想", "放手去做", "问问朋友", "明天再说"]
 
     public static func parseCustom(_ stored: String) -> [String] {

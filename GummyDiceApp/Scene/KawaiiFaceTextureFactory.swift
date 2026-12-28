@@ -382,9 +382,13 @@ enum KawaiiFaceTextureFactory {
         }
 
         func drawStyledText(_ string: String, font: UIFont, center: CGPoint, gc: CGContext) -> CGSize {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineSpacing = font.pointSize * 0.08
             let fillAttrs: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: textColor,
+                .paragraphStyle: paragraph,
             ]
             let measured = (string as NSString).size(withAttributes: fillAttrs)
             let rect = CGRect(
@@ -398,6 +402,7 @@ enum KawaiiFaceTextureFactory {
                     .font: font,
                     .strokeColor: sc,
                     .strokeWidth: style == .frosted ? 6.0 : 4.5,
+                    .paragraphStyle: paragraph,
                 ]
                 (string as NSString).draw(in: rect, withAttributes: strokeAttrs)
             }
@@ -471,14 +476,29 @@ enum KawaiiFaceTextureFactory {
                 _ = drawStyledText(text, font: font, center: CGPoint(x: mid, y: mid + (text == "正" ? 0 : s * 0.05)), gc: gc)
 
             case .decision:
-                let display = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "?" : text
+                let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let display: String
+                if raw.isEmpty {
+                    display = "?"
+                } else if raw.count > 4 && !raw.contains("\n") {
+                    let split = raw.index(raw.startIndex, offsetBy: (raw.count + 1) / 2)
+                    display = "\(raw[..<split])\n\(raw[split...])"
+                } else {
+                    display = raw
+                }
                 var fontRatio: CGFloat = 0.30
                 var chosenFont = makeFont(size: s * fontRatio)
-                while fontRatio > 0.14 {
+                while fontRatio > 0.10 {
                     let candidate = makeFont(size: s * fontRatio)
-                    let w = (display as NSString).size(withAttributes: [.font: candidate]).width
+                    let paragraph = NSMutableParagraphStyle()
+                    paragraph.alignment = .center
+                    paragraph.lineSpacing = candidate.pointSize * 0.08
+                    let sz = (display as NSString).size(withAttributes: [
+                        .font: candidate,
+                        .paragraphStyle: paragraph,
+                    ])
                     chosenFont = candidate
-                    if w <= s * 0.80 {
+                    if sz.width <= s * 0.84 && sz.height <= s * 0.78 {
                         break
                     }
                     fontRatio -= 0.01
