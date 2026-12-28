@@ -7,7 +7,7 @@ import UIKit
 final class GummyHapticsController {
     private var engine: CHHapticEngine?
     private var activePlayer: CHHapticPatternPlayer?
-    private let supportsHaptics: Bool
+    let supportsHaptics: Bool
     private let fallbackImpact = UIImpactFeedbackGenerator(style: .soft)
 
     init() {

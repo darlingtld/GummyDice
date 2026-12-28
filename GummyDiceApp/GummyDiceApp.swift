@@ -3,7 +3,7 @@ import UIKit
 
 @main
 struct GummyDiceApp: App {
-    @UIApplicationDelegateAdaptor(PortraitAppDelegate.self) private var appDelegate
+    @UIApplicationDelegateAdaptor(OrientationAppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup {
@@ -12,11 +12,12 @@ struct GummyDiceApp: App {
     }
 }
 
-final class PortraitAppDelegate: NSObject, UIApplicationDelegate {
+final class OrientationAppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        .portrait
+        let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
+        return idiom == .pad ? .all : .portrait
     }
 }

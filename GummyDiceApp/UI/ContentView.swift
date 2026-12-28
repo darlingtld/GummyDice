@@ -1,5 +1,6 @@
 import GummyDiceEngine
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @AppStorage("gummyDice.flavorID") private var flavorID: String = DiceFlavorTheme.strawberry.id
@@ -48,7 +49,7 @@ struct ContentView: View {
                 controller.triggerRoll()
             }
             .accessibilityLabel("Q弹果冻骰子")
-            .accessibilityHint("轻点任意位置或摇一摇手机即可开始随机时长掷骰")
+            .accessibilityHint("轻点任意位置或摇一摇设备即可开始随机时长掷骰")
 
             // Minimalist floating chrome
             VStack {
@@ -106,12 +107,14 @@ struct ContentView: View {
                 ) {
                     soundEnabled.toggle()
                 }
-                toggleCircleButton(
-                    systemImage: hapticsEnabled ? "iphone.radiowaves.left.and.right" : "iphone.slash",
-                    isActive: hapticsEnabled,
-                    label: hapticsEnabled ? "关闭震动" : "开启震动"
-                ) {
-                    hapticsEnabled.toggle()
+                if UIDevice.current.userInterfaceIdiom != .pad || controller.supportsHaptics {
+                    toggleCircleButton(
+                        systemImage: hapticsEnabled ? "iphone.radiowaves.left.and.right" : "iphone.slash",
+                        isActive: hapticsEnabled,
+                        label: hapticsEnabled ? "关闭震动" : "开启震动"
+                    ) {
+                        hapticsEnabled.toggle()
+                    }
                 }
             }
         }

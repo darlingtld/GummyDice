@@ -21,6 +21,11 @@ struct GummyDiceRealityView: View {
         } update: { _ in
             controller.updateAppearance(theme: theme, isDarkMode: isDarkMode)
         }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            controller.setViewportSize(newSize)
+        }
         .gesture(
             SpatialTapGesture()
                 .targetedToAnyEntity()

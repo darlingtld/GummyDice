@@ -181,10 +181,17 @@ final class GummyDiceSceneController {
     private var rippleAge: Float = -1
     private var coreFlashAge: Float = -1
 
+    // Viewport aspect ratio (width / height) for aspect-safe camera framing across iPhone and iPad
+    private var viewportAspect: Float = 0.5
+
     // Feedback controllers
     private let audio = JellyAudioSynthesizer()
     private let haptics = GummyHapticsController()
     private var isSceneBuilt = false
+
+    var supportsHaptics: Bool {
+        haptics.supportsHaptics
+    }
 
     func buildSceneIfNeeded(theme: DiceFlavorTheme, isDarkMode: Bool) {
         self.currentTheme = theme
@@ -197,6 +204,7 @@ final class GummyDiceSceneController {
 
         // 1. 70° Overhead PerspectiveCamera (Elevation 70°, Azimuth 8°, crisp top-face + full frosted dish framing)
         let camera = PerspectiveCamera()
+        camera.camera.fieldOfViewOrientation = .horizontal
         camera.camera.fieldOfViewInDegrees = 34
         self.cameraEntity = camera
         updateCameraFraming()
@@ -266,9 +274,18 @@ final class GummyDiceSceneController {
         }
     }
 
+    func setViewportSize(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let aspect = Float(size.width / size.height)
+        guard abs(aspect - viewportAspect) > 0.001 else { return }
+        viewportAspect = aspect
+        updateCameraFraming()
+    }
+
     private func updateCameraFraming() {
         guard let camera = cameraEntity else { return }
-        let distance: Float = diceCount == 1 ? 0.375 : 0.425
+        let baseDistance: Float = diceCount == 1 ? 0.375 : 0.425
+        let distance = baseDistance * max(1.0, viewportAspect * 1.12)
         let elevRad: Float = 70.0 * .pi / 180.0
         let azimRad: Float = 8.0 * .pi / 180.0
         let polar = (.pi / 2) - elevRad
