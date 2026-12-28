@@ -21,6 +21,7 @@
 
 /* Begin PBXFileReference section */
 		0EA7545577AFA5587C81EF59 /* KawaiiFaceTextureFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KawaiiFaceTextureFactory.swift; sourceTree = "<group>"; };
+		193DC20AFDA4D9121B772921 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		5168051D945A6A22BB46690F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		87D00613A66F2404B1091C1E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		93960E2D824796B53D11200A /* ShakeDetectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetectorView.swift; sourceTree = "<group>"; };
@@ -46,6 +47,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		342D97A86A162D64A0774150 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				193DC20AFDA4D9121B772921 /* Base.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		4D57330CD4E4CC9093C00ED8 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -97,6 +106,7 @@
 		D1181A8B5F71246E14DD7C60 = {
 			isa = PBXGroup;
 			children = (
+				342D97A86A162D64A0774150 /* Config */,
 				6899FF6E7E8EFBF9CCC8AE0A /* GummyDiceApp */,
 				707FA1CBEA3258CC18961DC2 /* Packages */,
 				4D57330CD4E4CC9093C00ED8 /* Products */,
@@ -145,7 +155,6 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					538BA39F09CC8ECAB733CCA8 = {
-						DevelopmentTeam = 76FQ855UFL;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -204,6 +213,7 @@
 /* Begin XCBuildConfiguration section */
 		1C5928F4545337F8785FF060 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 193DC20AFDA4D9121B772921 /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -266,7 +276,6 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 76FQ855UFL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = GummyDiceApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Q弹骰子";
@@ -284,6 +293,7 @@
 		};
 		B99EB6B0BA09E701F347F95E /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 193DC20AFDA4D9121B772921 /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -353,7 +363,6 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 76FQ855UFL;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = GummyDiceApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Q弹骰子";

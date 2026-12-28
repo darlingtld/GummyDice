@@ -1,8 +1,17 @@
+# macOS
 .DS_Store
+
+# Swift Package Manager & Xcode build artifacts
 .build/
 .swiftpm/
 DerivedData/
+build/
+
+# Xcode user-specific state
 xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
 *.xcscmblueprint
 *.xccheckout
 *.moved-aside
@@ -10,3 +19,6 @@ xcuserdata/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+# Local code-signing override
+Config/Local.xcconfig
