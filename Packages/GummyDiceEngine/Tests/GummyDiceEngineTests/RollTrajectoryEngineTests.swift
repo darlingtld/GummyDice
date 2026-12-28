@@ -320,6 +320,33 @@ struct RollTrajectoryEngineTests {
         }
     }
 
+    @Test("Flat-landed dice brake cleanly via dry Coulomb friction without sideways drift toward the rim")
+    func zeroSettlingDriftAcrossMaterials() {
+        var rng = SeededGenerator(seed: 424242)
+        for material in DiceMaterialKind.allCases {
+            let session = MultiDicePhysicsSession(count: 3, kind: .pips)
+            guard case .started = session.requestRoll(input: .tapOrShake, material: material, using: &rng) else {
+                Issue.record("Roll failed for \(material)")
+                return
+            }
+
+            // Record every die's position over the last 0.25s before settling: must brake crisply without creeping
+            var history: [[SIMD2<Float>]] = []
+            while session.isRolling {
+                let out = session.step(deltaTime: 1.0 / 60.0)
+                history.append(out.poses.map(\.positionXZ))
+            }
+
+            guard history.count > 16 else { continue }
+            let finalPositions = history.last!
+            let quarterSecEarlier = history[max(0, history.count - 16)]
+            for i in 0..<3 {
+                let tailDrift = simd_distance(finalPositions[i], quarterSecEarlier[i])
+                #expect(tailDrift < 0.014, "Material \(material) die \(i) drifted \(tailDrift)m during final 0.25s")
+            }
+        }
+    }
+
     @Test("Scaled multi-dice engines never sway past the layout bound and land on their fair target faces")
     func scaledEngineSwayStaysWithinLayoutBound() {
         let layout = MultiDiceLayout.layout(count: 3)

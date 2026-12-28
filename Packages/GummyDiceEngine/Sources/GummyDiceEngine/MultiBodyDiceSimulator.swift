@@ -243,14 +243,25 @@ public enum MultiBodyDiceSimulator {
         for stepIdx in 1...maxSteps {
             currentTime = Double(stepIdx) * Double(dt)
 
-            // 1. Symplectic Euler integration + concave bowl radial slope gravity
+            // 1. Symplectic Euler integration (sleeping/settled bodies remain locked by static friction until struck)
             for i in 0..<count {
-                // Skip full motion if already firmly settled AND no moving neighbor is nearby
+                if bodies[i].isSettled {
+                    bodies[i].v = .zero
+                    bodies[i].w = .zero
+                    continue
+                }
+
                 bodies[i].v.y -= gravity * dt
-                // Gentle inward concavity pull from curved bowl floor
-                let slopeAccel = gravity * bowl.radialSlopeFactor
-                bodies[i].v.x -= bodies[i].p.x * slopeAccel * dt
-                bodies[i].v.z -= bodies[i].p.z * slopeAccel * dt
+
+                // Concave bowl slope acts only while tumbling/airborne; flat-resting dice are held by static friction (tan 1.5° << μ)
+                let floorYNow = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
+                let nearFloor = bodies[i].p.y <= floorYNow + bodies[i].supportOffset + cornerRadius + 0.0015
+                let alignNow = geometry.restingValue(orientation: bodies[i].q).alignment
+                if !(nearFloor && alignNow > 0.975) {
+                    let slopeAccel = gravity * bowl.radialSlopeFactor
+                    bodies[i].v.x -= bodies[i].p.x * slopeAccel * dt
+                    bodies[i].v.z -= bodies[i].p.z * slopeAccel * dt
+                }
 
                 // Subtle aerodynamic drag
                 bodies[i].v *= 0.9992
@@ -275,22 +286,24 @@ public enum MultiBodyDiceSimulator {
 
             // 2. Multi-iteration sequential impulse solver: Floor + Bowl Inner Rim + Die-to-Die
             for iter in 0..<4 {
-                // 2a. Floor & Inner Rim for each body
+                // 2a. Floor & Inner Rim for each active body
                 for i in 0..<count {
+                    if bodies[i].isSettled {
+                        stepTouching[i] = true
+                        continue
+                    }
                     let rhoCenter = hypot(bodies[i].p.x, bodies[i].p.z)
                     let floorY = bowl.floorHeight(atRadius: rhoCenter)
 
-                    // Floor contact manifold
+                    // Floor contact manifold (zero resting Baumgarte bias: step 3 enforces exact floor position without micro-hop)
                     if bodies[i].p.y - (floorY + bodies[i].supportOffset + cornerRadius) < 0 {
                         stepTouching[i] = true
                         var contactSum = SIMD3<Float>.zero
-                        var maxPen: Float = 0
                         var cCount: Float = 0
                         for d in bodies[i].worldVerts {
                             let pen = (floorY + cornerRadius) - (bodies[i].p.y + d.y)
                             guard pen > 0 else { continue }
                             contactSum += SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
-                            if pen > maxPen { maxPen = pen }
                             cCount += 1
                         }
                         if cCount > 0 {
@@ -300,28 +313,29 @@ public enum MultiBodyDiceSimulator {
                             if iter == 0 && stepIdx > 2 && -vn > stepFloorClosing[i] {
                                 stepFloorClosing[i] = -vn
                             }
-                            let rCrossN = SIMD3<Float>(-arm.z, 0, arm.x)
-                            let kn = invMass + invInertia * (rCrossN.x * rCrossN.x + rCrossN.z * rCrossN.z)
-                            let eEff: Float = (vn < -0.16 && stepIdx > 2) ? restitution : 0.0
-                            let bias: Float = min(0.16, (0.22 / dt) * max(0, maxPen - 0.00012))
-                            let jn = max(0, (-(1.0 + eEff) * vn + bias) / kn)
-                            if jn > 0 {
-                                bodies[i].v.y = min(bodies[i].v.y + jn * invMass, 0.96)
-                                bodies[i].w += invInertia * SIMD3<Float>(arm.z * jn, 0, -arm.x * jn)
-                                let st = hypot(vc.x, vc.z)
-                                if st > 1e-5 {
-                                    let tDir = SIMD3<Float>(vc.x / st, 0, vc.z / st)
-                                    let rCrossT = simd_cross(arm, tDir)
-                                    let kt = invMass + invInertia * simd_length_squared(rCrossT)
-                                    let jt = min(friction * jn, st / kt)
-                                    bodies[i].v -= (jt * invMass) * tDir
-                                    bodies[i].w -= invInertia * simd_cross(arm, jt * tDir)
+                            if vn < 0 {
+                                let rCrossN = SIMD3<Float>(-arm.z, 0, arm.x)
+                                let kn = invMass + invInertia * (rCrossN.x * rCrossN.x + rCrossN.z * rCrossN.z)
+                                let eEff: Float = (vn < -0.18 && stepIdx > 2) ? restitution : 0.0
+                                let jn = max(0, (-(1.0 + eEff) * vn) / kn)
+                                if jn > 0 {
+                                    bodies[i].v.y = min(bodies[i].v.y + jn * invMass, 0.96)
+                                    bodies[i].w += invInertia * SIMD3<Float>(arm.z * jn, 0, -arm.x * jn)
+                                    let st = hypot(vc.x, vc.z)
+                                    if st > 1e-5 {
+                                        let tDir = SIMD3<Float>(vc.x / st, 0, vc.z / st)
+                                        let rCrossT = simd_cross(arm, tDir)
+                                        let kt = invMass + invInertia * simd_length_squared(rCrossT)
+                                        let jt = min(friction * jn, st / kt)
+                                        bodies[i].v -= (jt * invMass) * tDir
+                                        bodies[i].w -= invInertia * simd_cross(arm, jt * tDir)
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Visible inner bowl rim wall collision (Q3/Q7)
+                    // Visible inner bowl rim wall collision (velocity impulse only when closing; step 3 handles positional clamp)
                     if rhoCenter + geometry.boundingRadius > bowl.innerRimRadius - 0.001 {
                         for d in bodies[i].worldVerts {
                             let wx = bodies[i].p.x + d.x
@@ -337,23 +351,24 @@ public enum MultiBodyDiceSimulator {
                                 stepRimClosing[i] = -vn
                                 stepRimAzimuth[i] = atan2(wz, wx)
                             }
-                            let rCrossN = simd_cross(arm, normal)
-                            let kn = invMass + invInertia * simd_length_squared(rCrossN)
-                            let eWall: Float = (vn < -0.12) ? wallRestitution : 0.0
-                            let biasW: Float = (0.30 / dt) * max(0, penW - 0.00010)
-                            let jn = max(0, (-(1.0 + eWall) * vn + biasW) / kn)
-                            if jn > 0 {
-                                bodies[i].v += (jn * invMass) * normal
-                                bodies[i].w += invInertia * simd_cross(arm, jn * normal)
-                                let vt = vc - vn * normal
-                                let st = simd_length(vt)
-                                if st > 1e-5 {
-                                    let tDir = vt / st
-                                    let rCrossT = simd_cross(arm, tDir)
-                                    let kt = invMass + invInertia * simd_length_squared(rCrossT)
-                                    let jt = min(friction * 0.72 * jn, st / kt)
-                                    bodies[i].v -= (jt * invMass) * tDir
-                                    bodies[i].w -= invInertia * simd_cross(arm, jt * tDir)
+                            if vn < -0.02 {
+                                let rCrossN = simd_cross(arm, normal)
+                                let kn = invMass + invInertia * simd_length_squared(rCrossN)
+                                let eWall: Float = (vn < -0.14) ? wallRestitution : 0.0
+                                let jn = max(0, (-(1.0 + eWall) * vn) / kn)
+                                if jn > 0 {
+                                    bodies[i].v += (jn * invMass) * normal
+                                    bodies[i].w += invInertia * simd_cross(arm, jn * normal)
+                                    let vt = vc - vn * normal
+                                    let st = simd_length(vt)
+                                    if st > 1e-5 {
+                                        let tDir = vt / st
+                                        let rCrossT = simd_cross(arm, tDir)
+                                        let kt = invMass + invInertia * simd_length_squared(rCrossT)
+                                        let jt = min(friction * 0.72 * jn, st / kt)
+                                        bodies[i].v -= (jt * invMass) * tDir
+                                        bodies[i].w -= invInertia * simd_cross(arm, jt * tDir)
+                                    }
                                 }
                             }
                         }
@@ -364,6 +379,7 @@ public enum MultiBodyDiceSimulator {
                 if count > 1 {
                     for i in 0..<count {
                         for j in (i + 1)..<count {
+                            if bodies[i].isSettled && bodies[j].isSettled { continue }
                             let diff = bodies[j].p - bodies[i].p
                             let distSq = simd_length_squared(diff)
                             let broadLimit = geometry.boundingRadius * 2.05
@@ -414,44 +430,53 @@ public enum MultiBodyDiceSimulator {
                                 stepDieBodyIndex = i
                             }
 
-                            let rICrossN = simd_cross(armI, normal)
-                            let rJCrossN = simd_cross(armJ, normal)
-                            let kn = 2.0 * invMass
-                                + invInertia * (simd_length_squared(rICrossN) + simd_length_squared(rJCrossN))
-                            let eDie: Float = (vn < -0.10) ? dieRestitution : 0.0
-                            let biasD: Float = min(0.24, (0.28 / dt) * max(0, pen - 0.00010))
-                            let jn = max(0, (-(1.0 + eDie) * vn + biasD) / max(kn, 1e-5))
+                            // Velocity impulse only when actually closing (prevents phantom repulsion drift between resting dice)
+                            if vn < -0.025 {
+                                let rICrossN = simd_cross(armI, normal)
+                                let rJCrossN = simd_cross(armJ, normal)
+                                let kn = 2.0 * invMass
+                                    + invInertia * (simd_length_squared(rICrossN) + simd_length_squared(rJCrossN))
+                                let eDie: Float = (vn < -0.10) ? dieRestitution : 0.0
+                                let jn = max(0, (-(1.0 + eDie) * vn) / max(kn, 1e-5))
 
-                            if jn > 0 {
-                                // Wake settled bodies when struck
-                                bodies[i].isSettled = false
-                                bodies[i].settledCounter = 0
-                                bodies[j].isSettled = false
-                                bodies[j].settledCounter = 0
+                                if jn > 0 {
+                                    if -vn > 0.05 {
+                                        bodies[i].isSettled = false
+                                        bodies[i].settledCounter = 0
+                                        bodies[j].isSettled = false
+                                        bodies[j].settledCounter = 0
+                                    }
 
-                                bodies[i].v -= (jn * invMass) * normal
-                                bodies[j].v += (jn * invMass) * normal
-                                bodies[i].w -= invInertia * simd_cross(armI, jn * normal)
-                                bodies[j].w += invInertia * simd_cross(armJ, jn * normal)
+                                    bodies[i].v -= (jn * invMass) * normal
+                                    bodies[j].v += (jn * invMass) * normal
+                                    bodies[i].w -= invInertia * simd_cross(armI, jn * normal)
+                                    bodies[j].w += invInertia * simd_cross(armJ, jn * normal)
 
-                                let vt = vRel - vn * normal
-                                let st = simd_length(vt)
-                                if st > 1e-5 {
-                                    let tDir = vt / st
-                                    let rICrossT = simd_cross(armI, tDir)
-                                    let rJCrossT = simd_cross(armJ, tDir)
-                                    let kt = 2.0 * invMass
-                                        + invInertia * (simd_length_squared(rICrossT) + simd_length_squared(rJCrossT))
-                                    let jt = min(friction * 0.78 * jn, st / max(kt, 1e-5))
-                                    bodies[i].v += (jt * invMass) * tDir
-                                    bodies[j].v -= (jt * invMass) * tDir
-                                    bodies[i].w += invInertia * simd_cross(armI, jt * tDir)
-                                    bodies[j].w -= invInertia * simd_cross(armJ, jt * tDir)
+                                    let vt = vRel - vn * normal
+                                    let st = simd_length(vt)
+                                    if st > 1e-5 {
+                                        let tDir = vt / st
+                                        let rICrossT = simd_cross(armI, tDir)
+                                        let rJCrossT = simd_cross(armJ, tDir)
+                                        let kt = 2.0 * invMass
+                                            + invInertia * (simd_length_squared(rICrossT) + simd_length_squared(rJCrossT))
+                                        let jt = min(friction * 0.78 * jn, st / max(kt, 1e-5))
+                                        bodies[i].v += (jt * invMass) * tDir
+                                        bodies[j].v -= (jt * invMass) * tDir
+                                        bodies[i].w += invInertia * simd_cross(armI, jt * tDir)
+                                        bodies[j].w -= invInertia * simd_cross(armJ, jt * tDir)
+                                    }
                                 }
+                            }
 
-                                // Direct positional projection on final iteration to eliminate visual interpenetration
-                                if iter == 3 && pen > 0.0004 {
-                                    let corr = (pen - 0.0002) * 0.45
+                            // Pure positional separation on final iteration (zero phantom drift velocity)
+                            if iter == 3 && pen > 0.0003 {
+                                let corr = (pen - 0.00015) * 0.50
+                                if bodies[i].isSettled && !bodies[j].isSettled {
+                                    bodies[j].p += normal * (corr * 2.0)
+                                } else if bodies[j].isSettled && !bodies[i].isSettled {
+                                    bodies[i].p -= normal * (corr * 2.0)
+                                } else {
                                     bodies[i].p -= normal * corr
                                     bodies[j].p += normal * corr
                                 }
@@ -485,9 +510,24 @@ public enum MultiBodyDiceSimulator {
                 }
             }
 
-            // 3. Hard bowl floor support clamp, inner-rim clamp, gravity tipping torque, Euler coin flutter, anti-wedging, & jelly spring
+            // 3. Hard bowl floor support clamp, inner-rim clamp, dry Coulomb friction, tipping torque, Euler coin flutter, & jelly spring
             var allSettled = true
             for i in 0..<count {
+                if bodies[i].isSettled {
+                    // Still settle any tiny residual gummy wobble even after rigid motion stops
+                    if matProf.hasJellyWobble && (abs(bodies[i].squashDisp) > 1e-4 || abs(bodies[i].squashVel) > 1e-3) {
+                        let springAccel = -(jellyOmega * jellyOmega) * bodies[i].squashDisp
+                            - (2.0 * jellyZeta * jellyOmega) * bodies[i].squashVel
+                        bodies[i].squashVel += springAccel * dt
+                        bodies[i].squashDisp += bodies[i].squashVel * dt
+                        bodies[i].squashDisp = min(max(bodies[i].squashDisp, -0.24), 0.18)
+                        if abs(bodies[i].squashDisp) >= 0.006 || abs(bodies[i].squashVel) >= 0.10 {
+                            allSettled = false
+                        }
+                    }
+                    continue
+                }
+
                 // Hard inner-rim containment clamp so no corner ever exits the visual bowl lip
                 var maxVertexRho: Float = 0
                 for d in bodies[i].worldVerts {
@@ -503,9 +543,12 @@ public enum MultiBodyDiceSimulator {
                         bodies[i].p.x += nx * excess
                         bodies[i].p.z += nz * excess
                         let vOut = -(bodies[i].v.x * nx + bodies[i].v.z * nz)
-                        if vOut > 0 {
-                            bodies[i].v.x += (1.0 + wallRestitution * 0.5) * vOut * nx
-                            bodies[i].v.z += (1.0 + wallRestitution * 0.5) * vOut * nz
+                        if vOut > 0.06 {
+                            bodies[i].v.x += (1.0 + wallRestitution * 0.45) * vOut * nx
+                            bodies[i].v.z += (1.0 + wallRestitution * 0.45) * vOut * nz
+                        } else if vOut > 0 {
+                            bodies[i].v.x += vOut * nx
+                            bodies[i].v.z += vOut * nz
                         }
                     }
                 }
@@ -579,12 +622,38 @@ public enum MultiBodyDiceSimulator {
                         bodies[i].w.z *= slapDamp
                     }
 
-                    // Surface rolling & yaw damping
-                    bodies[i].v.x *= rollingDrag
-                    bodies[i].v.z *= rollingDrag
-                    bodies[i].w.y *= yawDrag
+                    // Surface friction: flat-face sliding uses true dry Coulomb constant deceleration (crisp stop, zero ice-rink drift!)
+                    let isFlatSettling = faceCheck.alignment > 0.985
+                        || (faceCheck.alignment > 0.972 && simd_length(bodies[i].w) < 5.0)
+                    if isFlatSettling {
+                        let slideDecel = max(2.4, friction * gravity * 1.25)
+                        let hSpeed = hypot(bodies[i].v.x, bodies[i].v.z)
+                        let dv = slideDecel * dt
+                        if hSpeed <= dv {
+                            bodies[i].v.x = 0
+                            bodies[i].v.z = 0
+                        } else {
+                            let s = (hSpeed - dv) / hSpeed
+                            bodies[i].v.x *= s
+                            bodies[i].v.z *= s
+                        }
+
+                        // Torsional yaw dry friction brings flat-face spin cleanly to zero
+                        let yawDecel = max(14.0, friction * gravity * 5.2)
+                        let dw = yawDecel * dt
+                        if abs(bodies[i].w.y) <= dw {
+                            bodies[i].w.y = 0
+                        } else {
+                            bodies[i].w.y -= copysign(dw, bodies[i].w.y)
+                        }
+                    } else {
+                        // Still tumbling on corners/edges: preserve natural rolling momentum
+                        bodies[i].v.x *= rollingDrag
+                        bodies[i].v.z *= rollingDrag
+                        bodies[i].w.y *= yawDrag
+                    }
                     if simd_length(bodies[i].w) < 4.2 {
-                        let tiltDamp: Float = shapeProf.eulerCoinFlutter ? 0.975 : 0.955
+                        let tiltDamp: Float = shapeProf.eulerCoinFlutter ? 0.975 : 0.945
                         bodies[i].w.x *= tiltDamp
                         bodies[i].w.z *= tiltDamp
                     }
@@ -656,9 +725,17 @@ public enum MultiBodyDiceSimulator {
                 let jellyQuiet = !matProf.hasJellyWobble
                     || (abs(bodies[i].squashDisp) < 0.008 && abs(bodies[i].squashVel) < 0.12)
 
-                if stepTouching[i] && linSpeed < 0.030 && angSpeed < 0.65 && faceCheck.alignment > 0.996 && jellyQuiet {
+                if stepTouching[i] && linSpeed < 0.022 && angSpeed < 0.55 && faceCheck.alignment > 0.996 {
                     bodies[i].settledCounter += 1
-                    if bodies[i].settledCounter >= 4 && !bodies[i].isSettled {
+                    if bodies[i].settledCounter >= 3 && !bodies[i].isSettled {
+                        // Lock cleanly onto the resting flat pose so zero residual creep can occur
+                        let flatQ = alignFlatPreservingYaw(orientation: bodies[i].q, value: faceCheck.value, geometry: geometry)
+                        let restFloorY = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
+                        bodies[i].q = flatQ
+                        bodies[i].p.y = restFloorY + geometry.supportHeight(orientation: flatQ)
+                        bodies[i].v = .zero
+                        bodies[i].w = .zero
+                        refreshWorldVerts(&bodies[i])
                         bodies[i].isSettled = true
                         bodies[i].settledTime = currentTime
                     }
@@ -667,9 +744,10 @@ public enum MultiBodyDiceSimulator {
                     bodies[i].isSettled = false
                 }
 
-                if !bodies[i].isSettled {
+                if !bodies[i].isSettled || !jellyQuiet {
                     allSettled = false
                 }
+
             }
 
             // Die-to-die impact recording (shared across the pair)
