@@ -71,20 +71,35 @@ final class GummyDiceEntityRig {
     }
 
     func applyTheme(_ theme: DiceFlavorTheme, isDarkMode: Bool, coreBoost: Float = 0) {
-        // Glossy milky-candy gummy shell: pure luminous pastel color + high-gloss clearcoat, zero see-through muddiness
         var shellMat = PhysicallyBasedMaterial()
-        shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
-        shellMat.roughness = .init(floatLiteral: 0.14)
         shellMat.metallic = .init(floatLiteral: 0.0)
-        shellMat.clearcoat = .init(floatLiteral: 1.0)
-        shellMat.clearcoatRoughness = .init(floatLiteral: 0.04)
-        shellMat.sheen = .init(tint: .white)
         shellMat.blending = .opaque
-        shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
-        shellMat.emissiveIntensity = (isDarkMode ? 0.42 : 0.36) + coreBoost * 0.45
+
+        if theme.materialKind == .wood {
+            // Handcrafted beeswax-rubbed maple wood: organic grain texture + warm satin luster
+            if let grainTex = try? KawaiiFaceTextureFactory.makeWoodGrainTexture() {
+                shellMat.baseColor = .init(tint: .white, texture: .init(grainTex))
+            } else {
+                shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
+            }
+            shellMat.roughness = .init(floatLiteral: 0.44)
+            shellMat.clearcoat = .init(floatLiteral: 0.22)
+            shellMat.clearcoatRoughness = .init(floatLiteral: 0.32)
+            shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
+            shellMat.emissiveIntensity = (isDarkMode ? 0.18 : 0.10) + coreBoost * 0.25
+        } else {
+            // Glossy milky-candy gummy shell: pure luminous pastel color + high-gloss clearcoat
+            shellMat.baseColor = .init(tint: theme.shellColor.uiColor)
+            shellMat.roughness = .init(floatLiteral: 0.14)
+            shellMat.clearcoat = .init(floatLiteral: 1.0)
+            shellMat.clearcoatRoughness = .init(floatLiteral: 0.04)
+            shellMat.sheen = .init(tint: .white)
+            shellMat.emissiveColor = .init(color: theme.shellColor.uiColor)
+            shellMat.emissiveIntensity = (isDarkMode ? 0.42 : 0.36) + coreBoost * 0.45
+        }
         shellEntity.model?.materials = [shellMat]
 
-        // Inner core hidden under opaque milky shell so zero hard box silhouettes compete with pips
+        // Inner core hidden under opaque shell so zero hard box silhouettes compete with pips
         coreEntity.isEnabled = false
 
         // Kawaii Face Pips textures (strict back-face culling so opposite faces never bleed through)
@@ -101,9 +116,9 @@ final class GummyDiceEntityRig {
         }
     }
 
-    func applyPose(_ pose: DicePose) {
+    func applyPose(_ pose: DicePose, materialKind: DiceMaterialKind = .gummy) {
         rootXZ.position = SIMD3<Float>(pose.positionXZ.x, 0, pose.positionXZ.y)
-        squashPivot.scale = pose.scale
+        squashPivot.scale = materialKind == .wood ? SIMD3<Float>(repeating: 1) : pose.scale
         liftNode.position = SIMD3<Float>(0, pose.elevationY, 0)
         rotNode.orientation = pose.orientation
     }
@@ -223,9 +238,9 @@ final class GummyDiceSceneController {
         sceneRoot.addChild(ripple)
         self.rippleRingEntity = ripple
 
-        // 4. Cute Gummy Die Rig
+        // 4. Cute Die Rig
         let rig = GummyDiceEntityRig(edgeLength: engine.edgeLength, cornerRadius: engine.cornerRadius, theme: theme, isDarkMode: isDarkMode)
-        rig.applyPose(engine.currentPose)
+        rig.applyPose(engine.currentPose, materialKind: theme.materialKind)
         sceneRoot.addChild(rig.rootXZ)
         self.dieRig = rig
 
@@ -242,13 +257,14 @@ final class GummyDiceSceneController {
         self.isDarkMode = isDarkMode
         dieRig?.applyTheme(theme, isDarkMode: isDarkMode, coreBoost: 0)
 
+        let isWood = theme.materialKind == .wood
         var dishMat = PhysicallyBasedMaterial()
         let dishTint = isDarkMode ? theme.darkDishColor.uiColor : theme.lightDishColor.uiColor
         dishMat.baseColor = .init(tint: dishTint)
-        dishMat.roughness = .init(floatLiteral: isDarkMode ? 0.40 : 0.38)
-        dishMat.clearcoat = .init(floatLiteral: 0.35)
+        dishMat.roughness = .init(floatLiteral: isWood ? 0.68 : (isDarkMode ? 0.40 : 0.38))
+        dishMat.clearcoat = .init(floatLiteral: isWood ? 0.08 : 0.35)
         dishMat.emissiveColor = .init(color: dishTint)
-        dishMat.emissiveIntensity = isDarkMode ? 0.18 : 0.05
+        dishMat.emissiveIntensity = isDarkMode ? 0.16 : 0.05
         dishEntity?.model?.materials = [dishMat]
 
         var rimMat = PhysicallyBasedMaterial()
@@ -272,7 +288,7 @@ final class GummyDiceSceneController {
                 haptics.stopAll()
             }
             if hapticsEnabled {
-                haptics.schedule(events: plan.events)
+                haptics.schedule(events: plan.events, materialKind: currentTheme.materialKind)
             }
         }
     }
@@ -285,12 +301,12 @@ final class GummyDiceSceneController {
     func stepFrame(deltaTime rawDt: TimeInterval) {
         let dt = min(max(rawDt, 0), 0.05)
         let out = engine.step(deltaTime: dt, reduceMotion: reduceMotion)
-        dieRig?.applyPose(out.pose)
+        dieRig?.applyPose(out.pose, materialKind: currentTheme.materialKind)
 
         // Fire millisecond-accurate sound effects for any newly crossed events
         if soundEnabled {
             for ev in out.firedEvents {
-                audio.play(event: ev, streakCount: max(1, engine.streakCount))
+                audio.play(event: ev, materialKind: currentTheme.materialKind, streakCount: max(1, engine.streakCount))
             }
         }
 

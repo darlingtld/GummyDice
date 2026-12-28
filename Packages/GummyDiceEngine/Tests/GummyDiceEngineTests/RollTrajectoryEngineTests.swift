@@ -196,6 +196,14 @@ struct RollTrajectoryEngineTests {
         }
     }
 
+    @Test("All built-in varieties include 4 gummy flavors plus mapleWood with wood materialKind")
+    func flavorVarietiesIncludeMapleWood() {
+        #expect(DiceFlavorTheme.allFlavors.count == 5)
+        let wood = DiceFlavorTheme.find(id: "maple_wood")
+        #expect(wood.materialKind == .wood)
+        #expect(DiceFlavorTheme.strawberry.materialKind == .gummy)
+    }
+
     @Test("Reduce Motion produces 0.45s accessible roll without suspense tail")
     func reduceMotionFallback() {
         let engine = RollTrajectoryEngine()

@@ -4,12 +4,15 @@ import Foundation
 
 /// Abstraction allowing seamless future swap from procedural synthesis to bundled `.caf` recordings.
 protocol JellySoundProvider: Sendable {
-    func makeBuffer(for kind: FeedbackEvent.Kind, format: AVAudioFormat) -> AVAudioPCMBuffer?
+    func makeBuffer(for kind: FeedbackEvent.Kind, materialKind: DiceMaterialKind, format: AVAudioFormat) -> AVAudioPCMBuffer?
 }
 
-/// Pure Swift 48kHz procedural synthesizer for soft gummy pops, water-drop marimba bounces, 6-pt chime & 1-pt womp.
+/// Pure Swift 48kHz procedural synthesizer supporting both soft gummy pops and crisp beechwood/marimba clacks.
 struct ProceduralJellySoundProvider: JellySoundProvider {
-    func makeBuffer(for kind: FeedbackEvent.Kind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    func makeBuffer(for kind: FeedbackEvent.Kind, materialKind: DiceMaterialKind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        if materialKind == .wood {
+            return makeWoodBuffer(for: kind, format: format)
+        }
         let sr = format.sampleRate
         switch kind {
         case .launch:
@@ -89,6 +92,86 @@ struct ProceduralJellySoundProvider: JellySoundProvider {
         }
     }
 
+    private func makeWoodBuffer(for kind: FeedbackEvent.Kind, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sr = format.sampleRate
+        switch kind {
+        case .launch:
+            // Crisp wooden finger-flick tap (warm hollow 580Hz + 920Hz modal knock)
+            return renderTone(sampleRate: sr, duration: 0.085, format: format) { t, _ in
+                let click = exp(-t * 240.0) * sin(2 * .pi * 1650.0 * t) * 0.35
+                let m1 = exp(-t * 48.0) * sin(2 * .pi * 560.0 * t) * 0.65
+                let m2 = exp(-t * 68.0) * sin(2 * .pi * 910.0 * t) * 0.32
+                return Float((click + m1 + m2) * 0.62)
+            }
+
+        case .bounce:
+            // Authentic solid beechwood die clack (3-mode wooden block resonance + transient impact click)
+            return renderTone(sampleRate: sr, duration: 0.075, format: format) { t, _ in
+                let click = exp(-t * 320.0) * sin(2 * .pi * 2100.0 * t) * 0.42
+                let m1 = exp(-t * 58.0) * sin(2 * .pi * 640.0 * t) * 0.68
+                let m2 = exp(-t * 82.0) * sin(2 * .pi * 1030.0 * t) * 0.36
+                let m3 = exp(-t * 115.0) * sin(2 * .pi * 1510.0 * t) * 0.18
+                return Float((click + m1 + m2 + m3) * 0.68)
+            }
+
+        case .teeterTick:
+            // Delicate light wood edge tick
+            return renderTone(sampleRate: sr, duration: 0.050, format: format) { t, _ in
+                let m1 = exp(-t * 95.0) * sin(2 * .pi * 880.0 * t)
+                let m2 = exp(-t * 140.0) * sin(2 * .pi * 1420.0 * t) * 0.45
+                return Float((m1 + m2) * 0.44)
+            }
+
+        case .flipCrest:
+            // Soft wooden roll-over brush & tok
+            return renderTone(sampleRate: sr, duration: 0.11, format: format) { t, dur in
+                let p = t / dur
+                let freq = 420.0 + 180.0 * p
+                let env = sin(p * .pi) * exp(-p * 3.5)
+                return Float(sin(2 * .pi * freq * t) * env * 0.46)
+            }
+
+        case .settle:
+            // Rich warm wooden tray flat clack
+            return renderTone(sampleRate: sr, duration: 0.11, format: format) { t, _ in
+                let click = exp(-t * 260.0) * sin(2 * .pi * 1750.0 * t) * 0.38
+                let body1 = exp(-t * 44.0) * sin(2 * .pi * 490.0 * t) * 0.75
+                let body2 = exp(-t * 65.0) * sin(2 * .pi * 790.0 * t) * 0.35
+                return Float((click + body1 + body2) * 0.72)
+            }
+
+        case .easterEgg6:
+            // Warm rosewood marimba C5 - E5 - G5 - C6 celebratory chord
+            return renderTone(sampleRate: sr, duration: 0.44, format: format) { t, _ in
+                let notes: [(start: Double, freq: Double)] = [
+                    (0.00, 523.25),  // C5
+                    (0.06, 659.25),  // E5
+                    (0.12, 783.99),  // G5
+                    (0.18, 1046.50), // C6
+                ]
+                var sample = 0.0
+                for n in notes where t >= n.start {
+                    let lt = t - n.start
+                    let env = exp(-lt * 13.0) * min(1.0, lt / 0.004)
+                    // Marimba fundamental + 4th harmonic overtone
+                    sample += (sin(2 * .pi * n.freq * lt) * 0.82 + sin(2 * .pi * n.freq * 3.98 * lt) * exp(-lt * 35.0) * 0.22) * env
+                }
+                return Float(sample * 0.40)
+            }
+
+        case .easterEgg1:
+            // Cute hollow wood-block double tok-tok (descending minor third)
+            return renderTone(sampleRate: sr, duration: 0.24, format: format) { t, _ in
+                var s = exp(-t * 52.0) * sin(2 * .pi * 440.0 * t) * 0.65
+                if t >= 0.10 {
+                    let lt = t - 0.10
+                    s += exp(-lt * 46.0) * sin(2 * .pi * 369.99 * lt) * 0.65
+                }
+                return Float(s * 0.52)
+            }
+        }
+    }
+
     private func renderTone(
         sampleRate: Double,
         duration: Double,
@@ -115,7 +198,8 @@ final class JellyAudioSynthesizer {
     private let provider: any JellySoundProvider
     private let engine = AVAudioEngine()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-    private var buffers: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
+    private var gummyBuffers: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
+    private var woodBuffers: [FeedbackEvent.Kind: AVAudioPCMBuffer] = [:]
     private var voices: [(player: AVAudioPlayerNode, pitch: AVAudioUnitTimePitch)] = []
     private var nextVoiceIndex = 0
     private var isPrepared = false
@@ -130,8 +214,11 @@ final class JellyAudioSynthesizer {
             isPrepared = true
             let allKinds: [FeedbackEvent.Kind] = [.launch, .bounce, .teeterTick, .flipCrest, .settle, .easterEgg6, .easterEgg1]
             for kind in allKinds {
-                if let buf = provider.makeBuffer(for: kind, format: format) {
-                    buffers[kind] = buf
+                if let gBuf = provider.makeBuffer(for: kind, materialKind: .gummy, format: format) {
+                    gummyBuffers[kind] = gBuf
+                }
+                if let wBuf = provider.makeBuffer(for: kind, materialKind: .wood, format: format) {
+                    woodBuffers[kind] = wBuf
                 }
             }
             // Small 4-voice polyphonic pool so overlapping bounces + chimes never clip
@@ -150,9 +237,10 @@ final class JellyAudioSynthesizer {
         }
     }
 
-    func play(event: FeedbackEvent, streakCount: Int) {
+    func play(event: FeedbackEvent, materialKind: DiceMaterialKind, streakCount: Int) {
         prepareIfNeeded()
-        guard engine.isRunning, let buffer = buffers[event.kind], !voices.isEmpty else { return }
+        let bank = materialKind == .wood ? woodBuffers : gummyBuffers
+        guard engine.isRunning, let buffer = bank[event.kind], !voices.isEmpty else { return }
 
         let voice = voices[nextVoiceIndex]
         nextVoiceIndex = (nextVoiceIndex + 1) % voices.count

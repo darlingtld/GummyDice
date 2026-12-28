@@ -142,7 +142,7 @@ struct ContentView: View {
     }
 
     private var flavorCapsule: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             ForEach(DiceFlavorTheme.allFlavors) { flavor in
                 let isSelected = flavor.id == activeTheme.id
                 Button {
@@ -160,12 +160,27 @@ struct ContentView: View {
                                 )
                             )
                             .frame(width: 28, height: 28)
-                            .overlay(
-                                Circle()
-                                    .fill(Color.white.opacity(0.45))
-                                    .frame(width: 8, height: 5)
-                                    .offset(x: -5, y: -6)
-                            )
+                            .overlay {
+                                if flavor.materialKind == .wood {
+                                    // Subtle handcrafted wood-ring lines on swatch button
+                                    ZStack {
+                                        Circle()
+                                            .strokeBorder(flavor.pipPrimaryColor.swiftUIColor.opacity(0.28), lineWidth: 1.3)
+                                            .frame(width: 21, height: 14)
+                                            .rotationEffect(.degrees(-22))
+                                        Circle()
+                                            .strokeBorder(flavor.pipPrimaryColor.swiftUIColor.opacity(0.24), lineWidth: 1.1)
+                                            .frame(width: 11, height: 7)
+                                            .rotationEffect(.degrees(-22))
+                                    }
+                                    .clipShape(Circle())
+                                } else {
+                                    Circle()
+                                        .fill(Color.white.opacity(0.45))
+                                        .frame(width: 8, height: 5)
+                                        .offset(x: -5, y: -6)
+                                }
+                            }
                             .scaleEffect(isSelected ? 1.12 : 0.96)
 
                         if isSelected {
