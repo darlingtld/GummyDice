@@ -60,3 +60,13 @@ xcodegen generate
 ## License
 
 MIT
+
+## Buy Me a Coffee
+
+GummyDice is free and open source, and building it burns through a lot of AI tokens. If you enjoy rolling these dice and want to buy me a coffee, you can scan either QR code below. Thank you!
+
+胖咪骰子完全免费开源，开发和维护消耗了不少 AI Token。如果你喜欢这款应用，欢迎请作者喝杯咖啡，非常感谢！
+
+| WeChat Pay · 微信支付 | Alipay · 支付宝 |
+| :---: | :---: |
+| <img src="assets/sponsor/wechat-pay.jpg" alt="WeChat Pay QR Code" height="300"> | <img src="assets/sponsor/alipay.jpg" alt="Alipay QR Code" height="300"> |
