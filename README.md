@@ -20,6 +20,7 @@ Pure Swift 6, RealityKit, 240 Hz rigid-body physics, and zero external dependenc
 </p>
 
 <p>
+  <a href="#install-on-your-iphone-or-ipad">Install</a> ·
   <a href="#overview">Overview</a> ·
   <a href="#dice-and-materials">Dice &amp; Materials</a> ·
   <a href="#interactions">Interactions</a> ·
@@ -49,6 +50,24 @@ Pure Swift 6, RealityKit, 240 Hz rigid-body physics, and zero external dependenc
 </table>
 
 </div>
+
+## Install on Your iPhone or iPad
+
+**[Download GummyDice.ipa](https://github.com/darlingtld/GummyDice/releases/latest/download/GummyDice.ipa)** (iOS / iPadOS 18.0+) · [all releases](https://github.com/darlingtld/GummyDice/releases)
+
+GummyDice is not on the App Store. The IPA is **unsigned**, so tapping it on your device does nothing: a sideloading tool has to sign it with your own Apple ID first. Pick one:
+
+- [Sideloadly](https://sideloadly.io) (macOS / Windows): connect the device by cable, drag in the IPA, enter your Apple ID, press **Start**.
+- [AltStore](https://altstore.io) or [SideStore](https://sidestore.io): install the store app following its guide, then add the IPA from **My Apps → +**.
+
+After the first install:
+
+1. Turn on **Settings → Privacy & Security → Developer Mode** and restart when asked.
+2. If iOS reports an untrusted developer, trust your Apple ID under **Settings → General → VPN & Device Management**.
+
+With a free Apple ID the signature expires after **7 days** (re-sign or refresh in the same tool) and at most 3 sideloaded apps can be active at once. A paid Apple Developer account extends this to one year.
+
+**中文安装说明：** 下载上面的 `GummyDice.ipa`，用 Sideloadly、AltStore 或 SideStore 以你自己的 Apple ID 签名安装。安装后在「设置 → 隐私与安全性」中开启「开发者模式」；如提示不受信任的开发者，请到「设置 → 通用 → VPN 与设备管理」中信任。免费 Apple ID 的签名 7 天后过期，需要重新签名。
 
 ## Overview
 
@@ -180,6 +199,8 @@ GummyDice/
 │       └── Tests/GummyDiceEngineTests/
 │           └── RollTrajectoryEngineTests.swift
 ├── GummyDice.xcodeproj
+├── scripts/
+│   └── build-ipa.sh                    # Packages the unsigned release IPA
 └── project.yml                         # XcodeGen specification
 ```
 
@@ -215,6 +236,14 @@ After editing `project.yml`, regenerate `GummyDice.xcodeproj` with [XcodeGen](ht
 ```bash
 xcodegen generate
 ```
+
+### 5. Build the Release IPA
+
+```bash
+./scripts/build-ipa.sh   # writes build/GummyDice.ipa (unsigned)
+```
+
+To publish it, attach the file to a GitHub release under the same name so the download link above keeps working.
 
 ## Extending & Contributing
 
