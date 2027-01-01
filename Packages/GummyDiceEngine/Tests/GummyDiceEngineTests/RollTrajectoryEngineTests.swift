@@ -374,10 +374,13 @@ struct RollTrajectoryEngineTests {
         }
     }
 
-    @Test("All built-in varieties include 4 gummy flavors plus wood, porcelain, crystal ice, and brass")
+    @Test("All built-in varieties include 2 distinct gummy flavors plus wood, porcelain, crystal ice, and brass")
     func flavorVarietiesIncludeNewMaterials() {
-        #expect(DiceFlavorTheme.allFlavors.count == 8)
+        #expect(DiceFlavorTheme.allFlavors.count == 6)
+        #expect(DiceFlavorTheme.allFlavors.filter { $0.materialKind == .gummy }.count == 2)
         #expect(DiceFlavorTheme.strawberry.materialKind == .gummy)
+        #expect(DiceFlavorTheme.muscat.materialKind == .gummy)
+        #expect(DiceFlavorTheme.find(id: "peach") == .strawberry)
         #expect(DiceFlavorTheme.find(id: "maple_wood").materialKind == .wood)
         #expect(DiceFlavorTheme.find(id: "porcelain").materialKind == .porcelain)
         #expect(DiceFlavorTheme.find(id: "crystal_ice").materialKind == .glass)
@@ -499,5 +502,195 @@ struct RollTrajectoryEngineTests {
         #expect(plan.suspenseTail == .none)
         let out = engine.step(deltaTime: 0.50, reduceMotion: true)
         #expect(out.settledOutcome?.face == 3)
+    }
+
+    private func pearsonChiSquare(_ counts: [Int]) -> Double {
+        let total = Double(counts.reduce(0, +))
+        let expected = total / Double(counts.count)
+        return counts.reduce(0.0) { acc, c in
+            let diff = Double(c) - expected
+            return acc + (diff * diff) / expected
+        }
+    }
+
+    private func serialRepeatZScore(sameCount: Int, total: Int, faceCount: Int) -> Double {
+        let p = 1.0 / Double(faceCount)
+        let n = Double(total)
+        let sd = sqrt(n * p * (1.0 - p))
+        return (Double(sameCount) - n * p) / sd
+    }
+
+    @Test("Coin PGS solver and launch kinematics have zero Face-1 structural bias and zero start-face stickiness")
+    func coinSymmetryAcrossMaterialsAndStartFaces() {
+        var totalFace1 = 0
+        var totalSame = 0
+        var totalRolls = 0
+
+        for (matIdx, material) in [DiceMaterialKind.gummy, .metal].enumerated() {
+            var rng = SeededGenerator(seed: UInt64(90210 + matIdx * 7919))
+            let session = MultiDicePhysicsSession(count: 1, kind: .coin)
+            var counts = [0, 0]
+            var sameAsPrev = 0
+            var prevFace = session.lastSettledFaces[0]
+            let n = 400
+
+            for _ in 0..<n {
+                guard case .started = session.requestRoll(input: .tapOrShake, material: material, using: &rng) else {
+                    Issue.record("Coin roll failed for \(material)")
+                    return
+                }
+                let out = session.step(deltaTime: 10.0)
+                let face = out.settledOutcomes![0].face
+                counts[face - 1] += 1
+                if face == prevFace { sameAsPrev += 1 }
+                prevFace = face
+            }
+
+            totalFace1 += counts[0]
+            totalSame += sameAsPrev
+            totalRolls += n
+
+            let chi2 = pearsonChiSquare(counts)
+            let zSame = serialRepeatZScore(sameCount: sameAsPrev, total: n, faceCount: 2)
+            #expect(chi2 < 10.83, "Coin \(material) face distribution biased: counts=\(counts), chi2=\(chi2)")
+            #expect(abs(zSame) < 3.3, "Coin \(material) serial correlation biased: same=\(sameAsPrev)/\(n), z=\(zSame)")
+        }
+
+        let face1Rate = Double(totalFace1) / Double(totalRolls)
+        let sameRate = Double(totalSame) / Double(totalRolls)
+        #expect(abs(face1Rate - 0.5) < 0.045, "Combined coin face1 rate \(face1Rate) deviated from 0.50")
+        #expect(abs(sameRate - 0.5) < 0.045, "Combined coin same-as-previous rate \(sameRate) deviated from 0.50")
+    }
+
+    @Test("All 7 DieKinds stay statistically uniform and serially independent across gummy and heavy metal")
+    func allDieKindsUniformityAndSerialIndependence() {
+        // Conservative p = 0.001 chi-square upper bounds for df = 1, 3, 5, 7, 11, 19
+        let chi2LimitByFaces: [Int: Double] = [
+            2: 10.83,
+            4: 16.27,
+            6: 20.52,
+            8: 24.32,
+            12: 31.26,
+            20: 43.82,
+        ]
+
+        for (kindIdx, kind) in DieKind.allCases.enumerated() {
+            let n = max(240, kind.faceCount * 24)
+            let chi2Limit = chi2LimitByFaces[kind.faceCount] ?? 45.0
+
+            for (matIdx, material) in [DiceMaterialKind.gummy, .metal].enumerated() {
+                var rng = SeededGenerator(seed: UInt64(20270101 + kindIdx * 1009 + matIdx * 313))
+                let session = MultiDicePhysicsSession(count: 1, kind: kind)
+                var counts = Array(repeating: 0, count: kind.faceCount)
+                var sameAsPrev = 0
+                var prevFace = session.lastSettledFaces[0]
+
+                for _ in 0..<n {
+                    guard case .started = session.requestRoll(input: .tapOrShake, material: material, using: &rng) else {
+                        Issue.record("Roll failed for \(kind)/\(material)")
+                        return
+                    }
+                    let out = session.step(deltaTime: 10.0)
+                    let face = out.settledOutcomes![0].face
+                    counts[face - 1] += 1
+                    if face == prevFace { sameAsPrev += 1 }
+                    prevFace = face
+                }
+
+                let chi2 = pearsonChiSquare(counts)
+                let zSame = serialRepeatZScore(sameCount: sameAsPrev, total: n, faceCount: kind.faceCount)
+                #expect(chi2 < chi2Limit, "\(kind)/\(material) chi2=\(chi2) exceeded \(chi2Limit); counts=\(counts)")
+                #expect(abs(zSame) < 3.4, "\(kind)/\(material) serial repeat z=\(zSame) (\(sameAsPrev)/\(n))")
+            }
+        }
+    }
+
+    @Test("Gentle flicks, fixed-power charge releases, and 3-dice throws prevent face control and remain uniform")
+    func gentleFlickChargeAndMultiDiceFairness() {
+        let gentleFlickCases: [(DieKind, DiceMaterialKind, Double)] = [
+            (.coin, .gummy, 10.83),
+            (.d4, .gummy, 16.27),
+            (.pips, .gummy, 20.52),
+            (.pips, .metal, 20.52),
+            (.d12, .metal, 31.26),
+        ]
+
+        for (idx, item) in gentleFlickCases.enumerated() {
+            let (kind, material, chi2Limit) = item
+            var rng = SeededGenerator(seed: UInt64(55100 + idx * 421))
+            let session = MultiDicePhysicsSession(count: 1, kind: kind)
+            var counts = Array(repeating: 0, count: kind.faceCount)
+            var sameAsPrev = 0
+            var prevFace = session.lastSettledFaces[0]
+            let n = max(240, kind.faceCount * 24)
+
+            for _ in 0..<n {
+                _ = session.requestRoll(
+                    input: .flick(velocityXZ: SIMD2<Float>(0, -0.25), targetIndex: nil),
+                    material: material,
+                    using: &rng
+                )
+                let face = session.step(deltaTime: 10.0).settledOutcomes![0].face
+                counts[face - 1] += 1
+                if face == prevFace { sameAsPrev += 1 }
+                prevFace = face
+            }
+
+            let chi2 = pearsonChiSquare(counts)
+            let zSame = serialRepeatZScore(sameCount: sameAsPrev, total: n, faceCount: kind.faceCount)
+            #expect(chi2 < chi2Limit, "Gentle flick \(kind)/\(material) chi2=\(chi2); counts=\(counts)")
+            #expect(abs(zSame) < 3.4, "Gentle flick \(kind)/\(material) serial z=\(zSame) (\(sameAsPrev)/\(n))")
+        }
+
+        // Fixed-power charge release on heavy metal (previously coupled vy & spinMag)
+        for (idx, kind) in [DieKind.coin, .pips].enumerated() {
+            var rng = SeededGenerator(seed: UInt64(77200 + idx * 617))
+            let session = MultiDicePhysicsSession(count: 1, kind: kind)
+            var counts = Array(repeating: 0, count: kind.faceCount)
+            var sameAsPrev = 0
+            var prevFace = session.lastSettledFaces[0]
+            let n = 240
+
+            for _ in 0..<n {
+                _ = session.requestRoll(input: .chargeRelease(power: 0.5, targetIndex: nil), material: .metal, using: &rng)
+                let face = session.step(deltaTime: 10.0).settledOutcomes![0].face
+                counts[face - 1] += 1
+                if face == prevFace { sameAsPrev += 1 }
+                prevFace = face
+            }
+
+            let chi2Limit: Double = (kind == .coin) ? 10.83 : 20.52
+            let chi2 = pearsonChiSquare(counts)
+            let zSame = serialRepeatZScore(sameCount: sameAsPrev, total: n, faceCount: kind.faceCount)
+            #expect(chi2 < chi2Limit, "ChargeRelease \(kind)/metal chi2=\(chi2); counts=\(counts)")
+            #expect(abs(zSame) < 3.4, "ChargeRelease \(kind)/metal serial z=\(zSame)")
+        }
+
+        // 3-dice shared bowl collisions preserve uniformity & independence
+        for (idx, kind) in [DieKind.coin, .pips].enumerated() {
+            var rng = SeededGenerator(seed: UInt64(88300 + idx * 911))
+            let session = MultiDicePhysicsSession(count: 3, kind: kind)
+            var counts = Array(repeating: 0, count: kind.faceCount)
+            var sameAsPrev = 0
+            var prevFaces = session.lastSettledFaces
+            let throwsCount = 120
+
+            for _ in 0..<throwsCount {
+                _ = session.requestRoll(input: .tapOrShake, material: .gummy, using: &rng)
+                let faces = session.step(deltaTime: 10.0).settledOutcomes!.map(\.face)
+                for i in 0..<3 {
+                    counts[faces[i] - 1] += 1
+                    if faces[i] == prevFaces[i] { sameAsPrev += 1 }
+                }
+                prevFaces = faces
+            }
+
+            let total = throwsCount * 3
+            let chi2Limit: Double = (kind == .coin) ? 10.83 : 20.52
+            let chi2 = pearsonChiSquare(counts)
+            let zSame = serialRepeatZScore(sameCount: sameAsPrev, total: total, faceCount: kind.faceCount)
+            #expect(chi2 < chi2Limit, "3x \(kind) chi2=\(chi2); counts=\(counts)")
+            #expect(abs(zSame) < 3.4, "3x \(kind) serial z=\(zSame)")
+        }
     }
 }

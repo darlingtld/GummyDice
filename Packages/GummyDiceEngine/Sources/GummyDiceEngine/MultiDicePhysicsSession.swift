@@ -121,6 +121,9 @@ public final class MultiDicePhysicsSession {
         let shapeProf = ShapePhysicsProfile.profile(for: kind)
         // Heavier materials (brass) jump slightly lower on the same tap impulse, lighter gummy pops higher
         let hopMassFactor = pow(1.0 / matProf.massScale, 0.22)
+        // Low-restitution materials (especially heavy brass) bounce less after impact, so compensate with
+        // slightly livelier airborne tumble to preserve phase mixing without losing their heavy landing thud.
+        let lowBounceSpinBoost: Float = 1.0 + max(0, 0.44 - matProf.restitution) * 1.10
 
         var initialStates: [BodyInitialState] = []
         initialStates.reserveCapacity(count)
@@ -152,13 +155,14 @@ public final class MultiDicePhysicsSession {
 
             var linVel = SIMD3<Float>.zero
             var angVel = SIMD3<Float>.zero
+            var launchAlpha = SIMD3<Float>.zero
 
-            // Realistic hand-toss kinematics for g = 16.5 m/s² (~0.8–1.9s lively tabletop throws)
+            // Decoupled, well-mixed hand-toss kinematics for g = 13.5 m/s² ensuring both tactile variety
+            // and statistically uniform, serially independent outcomes across all shapes, materials, and gestures.
             switch input {
             case .tapOrShake:
-                let energy = Float.random(in: 0.84...1.24, using: &rng)
-                let vy = Float.random(in: 1.55...2.15, using: &rng) * energy * shapeProf.upwardBoost * hopMassFactor
-                let horizSpeed = Float.random(in: 0.62...1.28, using: &rng) * energy
+                let vy = Float.random(in: 1.48...2.26, using: &rng) * shapeProf.upwardBoost * hopMassFactor
+                let horizSpeed = Float.random(in: 0.58...1.38, using: &rng)
                 let rho = simd_length(pose.positionXZ)
                 let baseAngle: Float
                 if rho > bowl.innerRimRadius * 0.45 {
@@ -169,54 +173,89 @@ public final class MultiDicePhysicsSession {
                 }
                 linVel = SIMD3<Float>(cos(baseAngle) * horizSpeed, vy, sin(baseAngle) * horizSpeed)
 
-                let spinMag = Float.random(in: 40...68, using: &rng) * energy * shapeProf.spinBoost
+                let spinRange: ClosedRange<Float> = (kind == .coin) ? (38...68) : (42...78)
+                let spinMag = Float.random(in: spinRange, using: &rng) * shapeProf.spinBoost * lowBounceSpinBoost
                 let axis = randomTumbleAxis(using: &rng, preferHorizontal: kind == .coin)
                 angVel = axis * spinMag
 
             case .flick(let velocityXZ, _):
                 let rawSpeed = simd_length(velocityXZ)
-                let clampedSpeed = min(max(rawSpeed * 1.45, 0.36), 2.55)
+                let clampedSpeed = min(max(rawSpeed * 1.45, 0.42), 2.55)
                 let dirXZ: SIMD2<Float> = rawSpeed > 1e-4 ? (velocityXZ / rawSpeed) : SIMD2<Float>(0, -1)
                 let speedNorm = min(1.0, clampedSpeed / 2.05)
 
-                // Micro-perturbation preserves causal direction while preventing mechanical repeatability
-                let jitterX = Float.random(in: -0.04...0.04, using: &rng)
-                let jitterZ = Float.random(in: -0.04...0.04, using: &rng)
-                let vy = (0.58 + speedNorm * 1.65) * shapeProf.upwardBoost * hopMassFactor
+                // Preserve causal swipe direction (including aimed single-die collisions) while guaranteeing
+                // enough randomized vertical lift and 3D tumble even on gentle flicks to prevent face control.
+                let jitterX = Float.random(in: -0.05...0.05, using: &rng)
+                let jitterZ = Float.random(in: -0.05...0.05, using: &rng)
+                let baseVy = 1.24 + speedNorm * 0.72
+                let vy = baseVy * Float.random(in: 0.82...1.24, using: &rng) * shapeProf.upwardBoost * hopMassFactor
                 linVel = SIMD3<Float>(
                     dirXZ.x * clampedSpeed + jitterX,
                     vy,
                     dirXZ.y * clampedSpeed + jitterZ
                 )
 
-                // Natural forward roll axis perpendicular to flick direction: `(dirZ, 0, -dirX)`
+                // Forward roll axis perpendicular to flick direction plus randomized 3D cross-tumble so
+                // polyhedra never lock onto a single 4-face belt or deterministic half-turn.
                 let rollAxis = SIMD3<Float>(dirXZ.y, 0, -dirXZ.x)
-                let rollSpin = (20.0 + speedNorm * 56.0) * shapeProf.spinBoost
-                let microSpin = SIMD3<Float>(
-                    Float.random(in: -2.4...2.4, using: &rng),
-                    Float.random(in: -6.0...6.0, using: &rng),
-                    Float.random(in: -2.4...2.4, using: &rng)
-                )
-                angVel = rollAxis * rollSpin + microSpin
+                let baseSpinScale: Float = (kind == .coin) ? (34.0 + speedNorm * 28.0) : (38.0 + speedNorm * 34.0)
+                let baseRollSpin = baseSpinScale * Float.random(in: 0.74...1.34, using: &rng)
+                    * shapeProf.spinBoost * lowBounceSpinBoost
+                if kind == .coin {
+                    let baseAzimuth = atan2(rollAxis.z, rollAxis.x) + Float.random(in: -0.85...0.85, using: &rng)
+                    let ay = Float.random(in: -0.03...0.03, using: &rng)
+                    angVel = simd_normalize(SIMD3<Float>(cos(baseAzimuth), ay, sin(baseAzimuth))) * baseRollSpin
+                } else {
+                    let sideAxis = SIMD3<Float>(dirXZ.x, 0, dirXZ.y)
+                    let sideSpin = Float.random(in: -34.0...34.0, using: &rng) * shapeProf.spinBoost * lowBounceSpinBoost
+                    let yawSpin = Float.random(in: -14.0...14.0, using: &rng) * shapeProf.spinBoost
+                    angVel = rollAxis * baseRollSpin + sideAxis * sideSpin + SIMD3<Float>(0, yawSpin, 0)
+                }
 
             case .chargeRelease(let rawPower, _):
                 let p = min(max(rawPower, 0.0), 1.0)
-                let power = 0.90 + p * 0.60
-                let vy = (1.85 + p * 0.95) * shapeProf.upwardBoost * hopMassFactor
-                let horizSpeed = (0.82 + p * 1.35) * Float.random(in: 0.85...1.15, using: &rng)
+                let vy = (1.60 + p * 0.80) * Float.random(in: 0.82...1.22, using: &rng) * shapeProf.upwardBoost * hopMassFactor
+                let horizSpeed = (0.76 + p * 1.30) * Float.random(in: 0.80...1.22, using: &rng)
                 let angle = Float.random(in: 0...(2.0 * .pi), using: &rng)
                 linVel = SIMD3<Float>(cos(angle) * horizSpeed, vy, sin(angle) * horizSpeed)
 
-                let spinMag = (50.0 + p * 38.0) * power * shapeProf.spinBoost
+                let baseChargeSpin: Float = (kind == .coin) ? (40.0 + p * 26.0) : (46.0 + p * 32.0)
+                let spinMag = baseChargeSpin * Float.random(in: 0.76...1.32, using: &rng)
+                    * shapeProf.spinBoost * lowBounceSpinBoost
                 let axis = randomTumbleAxis(using: &rng, preferHorizontal: kind == .coin)
                 angVel = axis * spinMag
+            }
+
+            // For polyhedra, add a brief causal orthogonal fingertip-release torque during airborne lift-off.
+            // Randomizing the pulse onset across a full initial spin revolution ensures phase-independent
+            // mixing across all of SO(3), eliminating both same-face and opposite-face bias even on low-bounce brass.
+            var launchWindow: ClosedRange<Double> = 0.025...0.060
+            if kind != .coin {
+                let wLen = max(simd_length(angVel), 10.0)
+                let wDir = angVel / wLen
+                let refAxis = abs(wDir.y) < 0.85 ? SIMD3<Float>(0, 1, 0) : SIMD3<Float>(1, 0, 0)
+                let ortho1 = simd_normalize(simd_cross(wDir, refAxis))
+                let ortho2 = simd_normalize(simd_cross(wDir, ortho1))
+                let phi = Float.random(in: 0...(2.0 * .pi), using: &rng)
+                let kickAxis = cos(phi) * ortho1 + sin(phi) * ortho2
+                let pulseDuration = 0.035
+                let estFlight = Double(2.0 * linVel.y / MultiBodyDiceSimulator.effectiveGravity)
+                let oneRevolution = Double(2.0 * .pi / wLen)
+                let maxStart = max(0.015, min(oneRevolution, estFlight * 0.55 - pulseDuration))
+                let startT = Double.random(in: 0.006...maxStart, using: &rng)
+                launchWindow = startT...(startT + pulseDuration)
+                let kickDeltaOmega = Float.random(in: 24.0...62.0, using: &rng) * shapeProf.spinBoost * lowBounceSpinBoost
+                launchAlpha = kickAxis * (kickDeltaOmega / Float(pulseDuration))
             }
 
             initialStates.append(BodyInitialState(
                 position: startPos,
                 orientation: pose.orientation,
                 linearVelocity: linVel,
-                angularVelocity: angVel
+                angularVelocity: angVel,
+                launchAngularAccel: launchAlpha,
+                launchAccelWindow: launchWindow
             ))
         }
 
@@ -436,11 +475,11 @@ public final class MultiDicePhysicsSession {
     ) -> SIMD3<Float> {
         let theta = Float.random(in: 0...(2.0 * .pi), using: &rng)
         if preferHorizontal {
-            // Coin flip spins primarily end-over-end around a horizontal axis
-            let ay = Float.random(in: -0.18...0.18, using: &rng)
+            // Clean end-over-end coin flip avoids Diaconis precession-cone bias toward the starting face
+            let ay = Float.random(in: -0.03...0.03, using: &rng)
             return simd_normalize(SIMD3<Float>(cos(theta), ay, sin(theta)))
         }
-        let ay = Float.random(in: -0.45...0.45, using: &rng)
+        let ay = Float.random(in: -0.22...0.22, using: &rng)
         return simd_normalize(SIMD3<Float>(cos(theta), ay, sin(theta)))
     }
 }

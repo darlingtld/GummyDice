@@ -7,17 +7,25 @@ public struct BodyInitialState: Sendable {
     public var orientation: simd_quatf
     public var linearVelocity: SIMD3<Float>
     public var angularVelocity: SIMD3<Float>
+    /// Optional brief finger-release angular acceleration (rad/s²) applied during `launchAccelWindow`
+    /// to replicate two-axis fingertip roll-off and prevent single-axis arcsine bias on low-bounce materials.
+    public var launchAngularAccel: SIMD3<Float>
+    public var launchAccelWindow: ClosedRange<Double>
 
     public init(
         position: SIMD3<Float>,
         orientation: simd_quatf,
         linearVelocity: SIMD3<Float>,
-        angularVelocity: SIMD3<Float>
+        angularVelocity: SIMD3<Float>,
+        launchAngularAccel: SIMD3<Float> = .zero,
+        launchAccelWindow: ClosedRange<Double> = 0.025...0.075
     ) {
         self.position = position
         self.orientation = orientation
         self.linearVelocity = linearVelocity
         self.angularVelocity = angularVelocity
+        self.launchAngularAccel = launchAngularAccel
+        self.launchAccelWindow = launchAccelWindow
     }
 }
 
@@ -74,6 +82,8 @@ public enum MultiBodyDiceSimulator {
         var q: simd_quatf
         var v: SIMD3<Float>
         var w: SIMD3<Float>
+        var launchAlpha: SIMD3<Float>
+        var launchWindow: ClosedRange<Double>
         var squashDisp: Float = 0
         var squashVel: Float = 0
         var settledCounter: Int = 0
@@ -167,6 +177,8 @@ public enum MultiBodyDiceSimulator {
                 q: q,
                 v: initState.linearVelocity,
                 w: initState.angularVelocity,
+                launchAlpha: initState.launchAngularAccel,
+                launchWindow: initState.launchAccelWindow,
                 worldVerts: Array(repeating: .zero, count: geometry.coreVertices.count)
             )
         }
@@ -276,7 +288,11 @@ public enum MultiBodyDiceSimulator {
         var floorAccTX = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
         var floorAccTZ = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
         var floorTargetVn = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
+        var floorPen = Array(repeating: Array(repeating: Float(0), count: vertCount), count: count)
         var floorActive = Array(repeating: [Int](), count: count)
+        var rimPen = Array(repeating: Float(0), count: vertCount)
+        var rimActive: [Int] = []
+        rimActive.reserveCapacity(vertCount)
 
         let linAirDecay = exp(-matProf.linearDamping * dt)
         let angAirDecay = exp(-matProf.angularDamping * dt)
@@ -293,6 +309,11 @@ public enum MultiBodyDiceSimulator {
                 }
 
                 bodies[i].v.y -= gravity * dt
+
+                // Causal fingertip-release angular acceleration during per-throw lift-off window
+                if bodies[i].launchWindow.contains(currentTime) {
+                    bodies[i].w += bodies[i].launchAlpha * dt
+                }
 
                 // Exact gyroscopic precession `-ω × (I ω)` for anisotropic coin (creates authentic Euler's disk wobble!)
                 if isAnisotropicCoin {
@@ -328,15 +349,23 @@ public enum MultiBodyDiceSimulator {
                     stepTouching[i] = true
                     continue
                 }
+                // During the first ~16ms of active upward launch, prevent flat-resting coins/dice from
+                // stubbing their downward-swinging rim into the floor before clearing the tray surface.
+                if stepIdx <= 4 && bodies[i].v.y > 0.5 {
+                    continue
+                }
                 let floorY = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
                 let lowest = bodies[i].p.y - (bodies[i].supportOffset + cornerRadius)
                 if lowest <= floorY + 0.0005 {
                     stepTouching[i] = true
-                    for k in 0..<vertCount {
+                    let reverseCollect = ((stepIdx + i) & 1) == 1
+                    for rawIdx in 0..<vertCount {
+                        let k = reverseCollect ? (vertCount - 1 - rawIdx) : rawIdx
                         let d = bodies[i].worldVerts[k]
                         let pen = (floorY + cornerRadius) - (bodies[i].p.y + d.y)
                         if pen > -0.0004 {
                             floorActive[i].append(k)
+                            floorPen[i][k] = pen
                             floorAccN[i][k] = 0
                             floorAccTX[i][k] = 0
                             floorAccTZ[i][k] = 0
@@ -350,18 +379,38 @@ public enum MultiBodyDiceSimulator {
                             floorTargetVn[i][k] = -eEff * min(0, vn0)
                         }
                     }
+                    // Sort active contacts by descending penetration depth (deepest contact first).
+                    // Because penetration depth is invariant under the die's symmetry group and exact ties
+                    // alternate direction by `(stepIdx + i) & 1`, this eliminates vertex-index ordering bias
+                    // (e.g. coin +Y rim being solved before -Y rim on edge-on impacts).
+                    let activeCount = floorActive[i].count
+                    if activeCount > 1 {
+                        for m in 1..<activeCount {
+                            let key = floorActive[i][m]
+                            let keyPen = floorPen[i][key]
+                            var n = m - 1
+                            while n >= 0 && floorPen[i][floorActive[i][n]] < keyPen - 1e-6 {
+                                floorActive[i][n + 1] = floorActive[i][n]
+                                n -= 1
+                            }
+                            floorActive[i][n + 1] = key
+                        }
+                    }
                 }
             }
 
-            // 2. Projected Gauss-Seidel (PGS) Sequential Impulse Solver (6 iterations at 240Hz)
+            // 2. Symmetric Projected Gauss-Seidel (SPGS) Sequential Impulse Solver (6 iterations at 240Hz)
             for iter in 0..<6 {
+                let reverseSweep = (iter & 1) == 1
                 // 2a. Per-Vertex Floor Manifold (EXACT r × N = (-r.z, 0, +r.x) Newtonian torque + accumulated friction cone)
                 for i in 0..<count {
                     guard !bodies[i].isSettled else { continue }
                     let active = floorActive[i]
                     if !active.isEmpty {
                         let invI = bodies[i].invInertiaWorld
-                        for k in active {
+                        let activeCount = active.count
+                        for idx in 0..<activeCount {
+                            let k = reverseSweep ? active[activeCount - 1 - idx] : active[idx]
                             let d = bodies[i].worldVerts[k]
                             let arm = SIMD3<Float>(d.x, d.y - cornerRadius, d.z)
 
@@ -421,16 +470,41 @@ public enum MultiBodyDiceSimulator {
                         }
                     }
 
-                    // 2b. Raised Bowl Inner Rim Wall (per-vertex impulse only when closing)
+                    // 2b. Raised Bowl Inner Rim Wall (per-vertex impulse ordered symmetrically by penetration depth)
                     let rhoCenter = hypot(bodies[i].p.x, bodies[i].p.z)
                     if rhoCenter + geometry.boundingRadius > bowl.innerRimRadius - 0.001 {
                         let invI = bodies[i].invInertiaWorld
-                        for d in bodies[i].worldVerts {
+                        rimActive.removeAll(keepingCapacity: true)
+                        let reverseRimCollect = ((stepIdx + iter + i) & 1) == 1
+                        for rawIdx in 0..<vertCount {
+                            let k = reverseRimCollect ? (vertCount - 1 - rawIdx) : rawIdx
+                            let d = bodies[i].worldVerts[k]
                             let wx = bodies[i].p.x + d.x
                             let wz = bodies[i].p.z + d.z
                             let rho = hypot(wx, wz)
                             let penW = (rho + cornerRadius) - bowl.innerRimRadius
-                            guard penW > 0 && rho > 1e-5 else { continue }
+                            if penW > 0 && rho > 1e-5 {
+                                rimActive.append(k)
+                                rimPen[k] = penW
+                            }
+                        }
+                        if rimActive.count > 1 {
+                            for m in 1..<rimActive.count {
+                                let key = rimActive[m]
+                                let keyPen = rimPen[key]
+                                var n = m - 1
+                                while n >= 0 && rimPen[rimActive[n]] < keyPen - 1e-6 {
+                                    rimActive[n + 1] = rimActive[n]
+                                    n -= 1
+                                }
+                                rimActive[n + 1] = key
+                            }
+                        }
+                        for k in rimActive {
+                            let d = bodies[i].worldVerts[k]
+                            let wx = bodies[i].p.x + d.x
+                            let wz = bodies[i].p.z + d.z
+                            let rho = hypot(wx, wz)
                             let normal = SIMD3<Float>(-wx / rho, 0, -wz / rho)
                             let arm = d - cornerRadius * normal
                             let vc = bodies[i].v + simd_cross(bodies[i].w, arm)
@@ -641,7 +715,9 @@ public enum MultiBodyDiceSimulator {
                 let floorY = bowl.floorHeight(atRadius: hypot(bodies[i].p.x, bodies[i].p.z))
                 let supportY = floorY + bodies[i].supportOffset + cornerRadius
                 if bodies[i].p.y < supportY {
-                    stepTouching[i] = true
+                    if !(stepIdx <= 4 && bodies[i].v.y > 0.5) {
+                        stepTouching[i] = true
+                    }
                     bodies[i].p.y = supportY
                     if bodies[i].v.y < 0 { bodies[i].v.y = 0 }
                 }
@@ -677,7 +753,7 @@ public enum MultiBodyDiceSimulator {
                     let rollDamp: Float = (geometry.kind == .d20 || geometry.kind == .d12) ? 0.9992 : 0.9985
                     bodies[i].v.x *= rollDamp
                     bodies[i].v.z *= rollDamp
-                    bodies[i].w *= (shapeProf.eulerCoinFlutter ? 0.9992 : 0.9984)
+                    bodies[i].w *= (shapeProf.eulerCoinFlutter ? 0.9974 : 0.9984)
                 }
 
                 // Only un-wedge if genuinely pinched AGAINST THE OUTER RIM wall at >15° tilt for >0.25s (NEVER in open tray!)

@@ -28,7 +28,7 @@ public enum DiceMaterialKind: String, Sendable, Equatable, Hashable, CaseIterabl
     case metal
 }
 
-/// Pure data-driven flavor & material theme table (4 macaron gummy flavors + maple wood, porcelain, crystal ice, and brass).
+/// Pure data-driven flavor & material theme table (2 macaron gummy flavors + maple wood, porcelain, crystal ice, and brass).
 public struct DiceFlavorTheme: Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
@@ -83,40 +83,6 @@ public struct DiceFlavorTheme: Sendable, Equatable, Identifiable {
         darkBackgroundTop: RGBColor(hex: 0x11221E),
         darkBackgroundBottom: RGBColor(hex: 0x0B1517),
         darkDishColor: RGBColor(hex: 0x1A332C)
-    )
-
-    public static let peach = DiceFlavorTheme(
-        id: "peach",
-        displayName: "蜜桃苏打",
-        materialKind: .gummy,
-        swatchHex: 0xFFB085,
-        shellColor: RGBColor(hex: 0xFFB085),
-        innerCoreColor: RGBColor(hex: 0xFF6F47),
-        pipPrimaryColor: RGBColor(hex: 0xF55E36),
-        pipAccentColor: RGBColor(hex: 0xE03E1A),
-        lightBackgroundTop: RGBColor(hex: 0xFFF4EC),
-        lightBackgroundBottom: RGBColor(hex: 0xFFE8F3),
-        lightDishColor: RGBColor(hex: 0xFFE8DA),
-        darkBackgroundTop: RGBColor(hex: 0x25161B),
-        darkBackgroundBottom: RGBColor(hex: 0x170E14),
-        darkDishColor: RGBColor(hex: 0x382026)
-    )
-
-    public static let taro = DiceFlavorTheme(
-        id: "taro",
-        displayName: "芋泥波波",
-        materialKind: .gummy,
-        swatchHex: 0xBFA5FF,
-        shellColor: RGBColor(hex: 0xBFA5FF),
-        innerCoreColor: RGBColor(hex: 0x865DFF),
-        pipPrimaryColor: RGBColor(hex: 0x7A4FF5),
-        pipAccentColor: RGBColor(hex: 0x5B2CE0),
-        lightBackgroundTop: RGBColor(hex: 0xF4F0FF),
-        lightBackgroundBottom: RGBColor(hex: 0xFFEEF8),
-        lightDishColor: RGBColor(hex: 0xEBE3FF),
-        darkBackgroundTop: RGBColor(hex: 0x1A142D),
-        darkBackgroundBottom: RGBColor(hex: 0x100D1E),
-        darkDishColor: RGBColor(hex: 0x292044)
     )
 
     public static let mapleWood = DiceFlavorTheme(
@@ -190,8 +156,6 @@ public struct DiceFlavorTheme: Sendable, Equatable, Identifiable {
     public static let allFlavors: [DiceFlavorTheme] = [
         .strawberry,
         .muscat,
-        .peach,
-        .taro,
         .mapleWood,
         .porcelain,
         .crystalIce,
