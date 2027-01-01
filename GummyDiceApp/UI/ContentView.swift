@@ -34,54 +34,87 @@ struct ContentView: View {
         colorScheme == .dark
     }
 
+    private enum DuoLayoutMode: Equatable {
+        case fullscreen(singleRowBottom: Bool)
+        case tabletopHorizontalSplit(stageHeight: CGFloat, foldMaxY: CGFloat)
+        case bookVerticalSplit(stageWidth: CGFloat, foldMaxX: CGFloat)
+
+        var framingMode: GummyDiceSceneController.StageFramingMode {
+            switch self {
+            case .fullscreen(let singleRow):
+                return singleRow ? .singleRowBottomHUD : .stackedBottomHUD
+            case .tabletopHorizontalSplit, .bookVerticalSplit:
+                return .dedicatedSplitStage
+            }
+        }
+    }
+
     var body: some View {
-        ZStack {
-            // Adaptive Light (macaron dessert table) / Dark (midnight glowing gummy) backdrop
+        GeometryReader { proxy in
+            let safeSize = proxy.size
+            let layoutMode = resolveLayoutMode(proxy: proxy)
+            let stageRect = resolveStageRect(safeSize: safeSize, layoutMode: layoutMode)
+            let isFullscreen: Bool = {
+                if case .fullscreen = layoutMode { return true }
+                return false
+            }()
+
+            ZStack(alignment: .topLeading) {
+                // Zero-permission system shake responder
+                ShakeDetectorView {
+                    controller.triggerRoll()
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+
+                // Persistent 3D Gummy Dice Stage — resizes smoothly across fold/unfold/tabletop without rebuilding RealityView
+                GummyDiceRealityView(
+                    controller: controller,
+                    theme: activeTheme,
+                    isDarkMode: isDarkMode
+                )
+                .ignoresSafeArea(edges: isFullscreen ? .all : [])
+                .frame(width: max(1, stageRect.width), height: max(1, stageRect.height))
+                .position(x: stageRect.midX, y: stageRect.midY)
+                .accessibilityLabel("胖咪骰子")
+                .accessibilityHint("轻点、滑甩、长按蓄力或摇一摇设备即可掷骰")
+
+                // Adaptive chrome: fullscreen floating HUD vs fold-aware Tabletop / Book control deck
+                switch layoutMode {
+                case .fullscreen(let singleRowBottom):
+                    fullscreenChrome(singleRowBottom: singleRowBottom)
+                        .frame(width: safeSize.width, height: safeSize.height)
+
+                case .tabletopHorizontalSplit(_, let foldMaxY):
+                    let deckHeight = max(0, safeSize.height - foldMaxY)
+                    tabletopControlDeck(width: safeSize.width)
+                        .frame(width: safeSize.width, height: deckHeight)
+                        .position(x: safeSize.width * 0.5, y: foldMaxY + deckHeight * 0.5)
+
+                case .bookVerticalSplit(_, let foldMaxX):
+                    let deckWidth = max(0, safeSize.width - foldMaxX)
+                    bookControlDeck(width: deckWidth)
+                        .frame(width: deckWidth, height: safeSize.height)
+                        .position(x: foldMaxX + deckWidth * 0.5, y: safeSize.height * 0.5)
+                }
+            }
+            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: layoutMode)
+            .animation(.easeOut(duration: 0.35), value: controller.hasEverRolled)
+            .onAppear {
+                controller.setFramingMode(layoutMode.framingMode)
+            }
+            .onChange(of: layoutMode) { _, newMode in
+                controller.setFramingMode(newMode.framingMode)
+            }
+        }
+        .background {
+            // Adaptive Light (macaron dessert table) / Dark (midnight glowing gummy) edge-to-edge backdrop
             backgroundGradient
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.35), value: flavorID)
                 .animation(.easeInOut(duration: 0.35), value: colorScheme)
-
-            // Zero-permission system shake responder
-            ShakeDetectorView {
-                controller.triggerRoll()
-            }
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-
-            // 70° Overhead 3D Gummy Dice Stage with unified Tap, Flick, and Long-Press Charge gestures
-            GummyDiceRealityView(
-                controller: controller,
-                theme: activeTheme,
-                isDarkMode: isDarkMode
-            )
-            .ignoresSafeArea()
-            .accessibilityLabel("胖咪骰子")
-            .accessibilityHint("轻点、滑甩、长按蓄力或摇一摇设备即可掷骰")
-
-            // Minimalist floating chrome
-            VStack {
-                topRightControls
-                Spacer()
-
-                if !controller.hasEverRolled {
-                    Text("轻点一下")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(isDarkMode ? Color.white.opacity(0.45) : Color.black.opacity(0.32))
-                        .padding(.bottom, 18)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                }
-
-                VStack(spacing: 10) {
-                    kindCapsule
-                    flavorCapsule
-                }
-                .padding(.bottom, 22)
-            }
-            .padding(.horizontal, 16)
-            .animation(.easeOut(duration: 0.35), value: controller.hasEverRolled)
         }
+        .modifier(DuoHingeObserverModifier(controller: controller))
         .sheet(isPresented: $showDecisionSheet) {
             DecisionFacesSheet(presetRaw: $decisionPresetRaw, customStored: $decisionCustom)
         }
@@ -100,6 +133,147 @@ struct ContentView: View {
                 controller.handleForeground()
             }
         }
+    }
+
+    private func resolveLayoutMode(proxy: GeometryProxy) -> DuoLayoutMode {
+        let size = proxy.size
+        if #available(iOS 27.1, *) {
+            if let fold = proxy.reservedRegions(kind: .division).first(where: \.isActive)?.frame,
+               fold.width > 0 || fold.height > 0 {
+                if fold.width >= fold.height {
+                    let topH = fold.minY
+                    let bottomH = size.height - fold.maxY
+                    if topH >= 180 && bottomH >= 180 {
+                        return .tabletopHorizontalSplit(stageHeight: topH, foldMaxY: fold.maxY)
+                    }
+                } else {
+                    let leftW = fold.minX
+                    let rightW = size.width - fold.maxX
+                    if leftW >= 220 && rightW >= 220 {
+                        return .bookVerticalSplit(stageWidth: leftW, foldMaxX: fold.maxX)
+                    }
+                }
+            }
+        }
+        // Unfolded iPhone Duo landscape (951×669 pt) & wide iPad landscape place kind + flavor capsules side-by-side
+        let singleRowBottom = (size.width >= 640 && size.width > size.height)
+        return .fullscreen(singleRowBottom: singleRowBottom)
+    }
+
+    private func resolveStageRect(safeSize: CGSize, layoutMode: DuoLayoutMode) -> CGRect {
+        switch layoutMode {
+        case .fullscreen:
+            return CGRect(origin: .zero, size: safeSize)
+        case .tabletopHorizontalSplit(let stageHeight, _):
+            return CGRect(x: 0, y: 0, width: safeSize.width, height: stageHeight)
+        case .bookVerticalSplit(let stageWidth, _):
+            return CGRect(x: 0, y: 0, width: stageWidth, height: safeSize.height)
+        }
+    }
+
+    private func fullscreenChrome(singleRowBottom: Bool) -> some View {
+        VStack {
+            topRightControls
+            Spacer()
+
+            if !controller.hasEverRolled {
+                Text("轻点一下")
+                    .font(.system(.subheadline, design: .rounded, weight: .medium))
+                    .foregroundStyle(isDarkMode ? Color.white.opacity(0.45) : Color.black.opacity(0.32))
+                    .padding(.bottom, singleRowBottom ? 12 : 18)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+
+            if singleRowBottom {
+                HStack(spacing: 12) {
+                    kindCapsule
+                    flavorCapsule
+                }
+                .padding(.bottom, 16)
+            } else {
+                VStack(spacing: 10) {
+                    kindCapsule
+                    flavorCapsule
+                }
+                .padding(.bottom, 22)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    /// Flat bottom control deck when iPhone Duo is half-folded in Tabletop (laptop) posture.
+    private func tabletopControlDeck(width: CGFloat) -> some View {
+        VStack(spacing: 14) {
+            topRightControls
+            Spacer(minLength: 4)
+            tabletopRollButton
+            if width >= 620 {
+                HStack(spacing: 12) {
+                    kindCapsule
+                    flavorCapsule
+                }
+            } else {
+                VStack(spacing: 10) {
+                    kindCapsule
+                    flavorCapsule
+                }
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .padding(.horizontal, 20)
+    }
+
+    /// Side control panel when iPhone Duo is half-folded in Book (vertical crease) posture.
+    private func bookControlDeck(width: CGFloat) -> some View {
+        VStack(spacing: 16) {
+            topRightControls
+            Spacer(minLength: 8)
+            tabletopRollButton
+            VStack(spacing: 12) {
+                if width < 365 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        kindCapsule
+                    }
+                    .scrollClipDisabled()
+                } else {
+                    kindCapsule
+                }
+                flavorCapsule
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+    }
+
+    private var tabletopRollButton: some View {
+        Button {
+            controller.triggerRoll()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: controller.isRolling ? "sparkles" : "dice.fill")
+                    .font(.system(size: 18, weight: .bold))
+                Text(controller.isRolling ? "滚动中…" : "掷骰")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 36)
+            .frame(height: 50)
+            .background(
+                Capsule()
+                    .fill(activeTheme.pipAccentColor.swiftUIColor.opacity(controller.isRolling ? 0.72 : 0.94))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(isDarkMode ? 0.24 : 0.65), lineWidth: 1)
+            )
+            .shadow(color: activeTheme.pipAccentColor.swiftUIColor.opacity(0.28), radius: 12, y: 5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("掷骰")
     }
 
     private var backgroundGradient: some View {
@@ -334,6 +508,24 @@ struct ContentView: View {
         controller.setDecisionFaces(activeDecisionPreset.faces(custom: decisionCustom))
         controller.setDieKind(activeKind)
         controller.setDiceCount(diceCount)
+    }
+}
+
+private struct DuoHingeObserverModifier: ViewModifier {
+    let controller: GummyDiceSceneController
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.onHingeChange { _, newContext in
+                if let hinge = newContext.hinge, hinge.status == .partiallyOpen {
+                    controller.setHingeAngleDegrees(hinge.angle.degrees)
+                } else {
+                    controller.setHingeAngleDegrees(nil)
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 

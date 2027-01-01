@@ -328,7 +328,8 @@ enum KawaiiFaceTextureFactory {
         cornerTexts: [String] = [],
         polygon2D: [CGPoint] = [],
         kind: DieKind,
-        theme: DiceFlavorTheme
+        theme: DiceFlavorTheme,
+        isTopHighlighted: Bool = false
     ) throws -> TextureResource {
         if let cached = faceTextureCache[key] {
             return cached
@@ -338,7 +339,8 @@ enum KawaiiFaceTextureFactory {
             cornerTexts: cornerTexts,
             polygon2D: polygon2D,
             kind: kind,
-            theme: theme
+            theme: theme,
+            isTopHighlighted: isTopHighlighted
         )
         let tex = try TextureResource(image: cgImage, withName: key, options: .init(semantic: .color))
         faceTextureCache[key] = tex
@@ -351,24 +353,40 @@ enum KawaiiFaceTextureFactory {
         polygon2D: [CGPoint] = [],
         kind: DieKind,
         theme: DiceFlavorTheme,
+        isTopHighlighted: Bool = false,
         pixelSize: Int = 512
     ) -> CGImage {
         let size = CGSize(width: pixelSize, height: pixelSize)
         let renderer = UIGraphicsImageRenderer(size: size)
         let style = FaceStyle(materialKind: theme.materialKind)
+        let isPolyhedron = (kind == .d4 || kind == .d8 || kind == .d12 || kind == .d20)
 
         let textColor: UIColor
         let strokeColor: UIColor?
+        let strokeWidth: CGFloat
         switch style {
         case .kawaii:
-            textColor = theme.pipAccentColor.darker(by: 0.14).uiColor
-            strokeColor = UIColor.white.withAlphaComponent(0.75)
+            textColor = theme.pipAccentColor.darker(by: isPolyhedron ? 0.40 : 0.22).uiColor
+            strokeColor = UIColor.white.withAlphaComponent(0.92)
+            strokeWidth = isPolyhedron ? 8.5 : 5.5
         case .frosted:
-            textColor = UIColor.white.withAlphaComponent(0.95)
-            strokeColor = theme.pipAccentColor.uiColor
-        case .carved, .porcelain, .enamel:
-            textColor = theme.pipPrimaryColor.uiColor
-            strokeColor = (style == .enamel) ? RGBColor(hex: 0xF3D27A).uiColor.withAlphaComponent(0.65) : nil
+            // Deep sapphire fill + crisp icy-white halo stays legible on translucent blue glass in both Light and Dark mode
+            textColor = RGBColor(hex: 0x0B3B6E).uiColor
+            strokeColor = UIColor.white.withAlphaComponent(0.96)
+            strokeWidth = isPolyhedron ? 9.5 : 7.0
+        case .enamel:
+            // Bright champagne-ivory inlay + dark espresso recessed outline pops against dark metallic brass
+            textColor = RGBColor(hex: 0xFFF4D4).uiColor
+            strokeColor = RGBColor(hex: 0x1E1208).uiColor.withAlphaComponent(0.94)
+            strokeWidth = isPolyhedron ? 9.5 : 7.0
+        case .carved:
+            textColor = RGBColor(hex: 0x331B0B).uiColor
+            strokeColor = RGBColor(hex: 0xFFF4E0).uiColor.withAlphaComponent(0.58)
+            strokeWidth = isPolyhedron ? 6.5 : 4.5
+        case .porcelain:
+            textColor = RGBColor(hex: 0x142A4A).uiColor
+            strokeColor = isTopHighlighted ? UIColor.white.withAlphaComponent(0.80) : nil
+            strokeWidth = 5.0
         }
 
         func makeFont(size fontSize: CGFloat) -> UIFont {
@@ -379,6 +397,105 @@ enum KawaiiFaceTextureFactory {
                 return UIFont(descriptor: desc, size: fontSize)
             }
             return base
+        }
+
+        func insetPolygonPath(_ pts: [CGPoint], center: CGPoint, scale: CGFloat) -> UIBezierPath? {
+            guard pts.count >= 3 else { return nil }
+            let path = UIBezierPath()
+            for (idx, p) in pts.enumerated() {
+                let q = CGPoint(
+                    x: center.x + (p.x - center.x) * scale,
+                    y: center.y + (p.y - center.y) * scale
+                )
+                if idx == 0 {
+                    path.move(to: q)
+                } else {
+                    path.addLine(to: q)
+                }
+            }
+            path.close()
+            return path
+        }
+
+        func drawPolyhedronFacetChrome(in gc: CGContext, s: CGFloat, mid: CGFloat) {
+            let center = CGPoint(x: mid, y: mid)
+            guard let edgePath = insetPolygonPath(polygon2D, center: center, scale: 0.945) else { return }
+            gc.saveGState()
+            gc.setLineJoin(.round)
+            gc.setLineCap(.round)
+
+            if isTopHighlighted {
+                // Luminous facet wash + double high-contrast rim unmistakably marks the winning flat top face
+                if let fillPath = insetPolygonPath(polygon2D, center: center, scale: 0.935) {
+                    let washColor: UIColor
+                    switch style {
+                    case .kawaii:
+                        washColor = UIColor.white.withAlphaComponent(0.36)
+                    case .frosted:
+                        washColor = UIColor.white.withAlphaComponent(0.46)
+                    case .enamel:
+                        washColor = RGBColor(hex: 0xFFE9A8).uiColor.withAlphaComponent(0.28)
+                    case .carved:
+                        washColor = RGBColor(hex: 0xFFF8E6).uiColor.withAlphaComponent(0.34)
+                    case .porcelain:
+                        washColor = RGBColor(hex: 0xDCEBFF).uiColor.withAlphaComponent(0.42)
+                    }
+                    gc.setFillColor(washColor.cgColor)
+                    gc.addPath(fillPath.cgPath)
+                    gc.fillPath()
+                }
+
+                if let ringPath = insetPolygonPath(polygon2D, center: center, scale: 0.875) {
+                    let outerRimColor: UIColor
+                    let innerRimColor: UIColor
+                    switch style {
+                    case .kawaii:
+                        outerRimColor = theme.pipAccentColor.darker(by: 0.18).uiColor.withAlphaComponent(0.85)
+                        innerRimColor = UIColor.white.withAlphaComponent(0.96)
+                    case .frosted:
+                        outerRimColor = RGBColor(hex: 0x0B3B6E).uiColor.withAlphaComponent(0.85)
+                        innerRimColor = UIColor.white.withAlphaComponent(0.98)
+                    case .enamel:
+                        outerRimColor = RGBColor(hex: 0x1E1208).uiColor.withAlphaComponent(0.85)
+                        innerRimColor = RGBColor(hex: 0xFFF2C2).uiColor.withAlphaComponent(0.96)
+                    case .carved:
+                        outerRimColor = RGBColor(hex: 0xC83B2B).uiColor.withAlphaComponent(0.88)
+                        innerRimColor = RGBColor(hex: 0xFFF6E0).uiColor.withAlphaComponent(0.92)
+                    case .porcelain:
+                        outerRimColor = theme.pipAccentColor.uiColor.withAlphaComponent(0.92)
+                        innerRimColor = UIColor.white.withAlphaComponent(0.90)
+                    }
+                    gc.setStrokeColor(outerRimColor.cgColor)
+                    gc.setLineWidth(s * 0.044)
+                    gc.addPath(ringPath.cgPath)
+                    gc.strokePath()
+
+                    gc.setStrokeColor(innerRimColor.cgColor)
+                    gc.setLineWidth(s * 0.022)
+                    gc.addPath(ringPath.cgPath)
+                    gc.strokePath()
+                }
+            } else {
+                // Subtle facet outline keeps every triangle/pentagon edge readable on pastel gummy, porcelain, and glass
+                let borderColor: UIColor
+                switch style {
+                case .kawaii:
+                    borderColor = theme.pipAccentColor.darker(by: 0.25).uiColor.withAlphaComponent(0.30)
+                case .frosted:
+                    borderColor = RGBColor(hex: 0x0B3B6E).uiColor.withAlphaComponent(0.30)
+                case .enamel:
+                    borderColor = RGBColor(hex: 0xF7DFA0).uiColor.withAlphaComponent(0.40)
+                case .carved:
+                    borderColor = RGBColor(hex: 0x4A2C18).uiColor.withAlphaComponent(0.28)
+                case .porcelain:
+                    borderColor = RGBColor(hex: 0x1F3A5F).uiColor.withAlphaComponent(0.24)
+                }
+                gc.setStrokeColor(borderColor.cgColor)
+                gc.setLineWidth(s * 0.014)
+                gc.addPath(edgePath.cgPath)
+                gc.strokePath()
+            }
+            gc.restoreGState()
         }
 
         func drawStyledText(_ string: String, font: UIFont, center: CGPoint, gc: CGContext) -> CGSize {
@@ -398,13 +515,16 @@ enum KawaiiFaceTextureFactory {
                 height: measured.height
             )
             if let sc = strokeColor {
+                gc.saveGState()
+                gc.setLineJoin(.round)
                 let strokeAttrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .strokeColor: sc,
-                    .strokeWidth: style == .frosted ? 6.0 : 4.5,
+                    .strokeWidth: strokeWidth,
                     .paragraphStyle: paragraph,
                 ]
                 (string as NSString).draw(in: rect, withAttributes: strokeAttrs)
+                gc.restoreGState()
             }
             (string as NSString).draw(in: rect, withAttributes: fillAttrs)
             return measured
@@ -418,6 +538,7 @@ enum KawaiiFaceTextureFactory {
 
             switch kind {
             case .d4:
+                drawPolyhedronFacetChrome(in: gc, s: s, mid: mid)
                 let font = makeFont(size: s * 0.21)
                 for (idx, label) in cornerTexts.enumerated() where idx < polygon2D.count {
                     let corner = polygon2D[idx]
@@ -506,9 +627,13 @@ enum KawaiiFaceTextureFactory {
                 _ = drawStyledText(display, font: chosenFont, center: CGPoint(x: mid, y: mid), gc: gc)
 
             case .d8, .d12, .d20, .pips:
+                drawPolyhedronFacetChrome(in: gc, s: s, mid: mid)
                 let isPentagon = (kind == .d12)
-                var fontRatio: CGFloat = isPentagon ? 0.42 : 0.30
-                let maxWidth: CGFloat = isPentagon ? s * 0.62 : s * 0.46
+                let isTriangle = (kind == .d8 || kind == .d20)
+                // Shift triangle numerals slightly toward the wider base so 2-digit D20 numbers sit larger and cleaner
+                let centerY = isTriangle ? (mid + s * 0.032) : mid
+                var fontRatio: CGFloat = isPentagon ? 0.42 : (isTopHighlighted ? 0.35 : 0.32)
+                let maxWidth: CGFloat = isPentagon ? s * 0.62 : (isTopHighlighted ? s * 0.49 : s * 0.46)
                 var chosenFont = makeFont(size: s * fontRatio)
                 while fontRatio > 0.16 {
                     let candidate = makeFont(size: s * fontRatio)
@@ -519,14 +644,20 @@ enum KawaiiFaceTextureFactory {
                     }
                     fontRatio -= 0.01
                 }
-                let measured = drawStyledText(text, font: chosenFont, center: CGPoint(x: mid, y: mid), gc: gc)
+                let measured = drawStyledText(text, font: chosenFont, center: CGPoint(x: mid, y: centerY), gc: gc)
 
                 if text == "6" || text == "9" {
-                    let barW = measured.width * 0.50
-                    let barH = s * 0.025
-                    let barY = mid + measured.height * 0.44
+                    let barW = measured.width * 0.52
+                    let barH = s * 0.028
+                    let barY = centerY + measured.height * 0.41
                     let barRect = CGRect(x: mid - barW * 0.5, y: barY, width: barW, height: barH)
                     let barPath = UIBezierPath(roundedRect: barRect, cornerRadius: barH * 0.5)
+                    if let sc = strokeColor {
+                        gc.setStrokeColor(sc.cgColor)
+                        gc.setLineWidth(s * 0.014)
+                        gc.addPath(barPath.cgPath)
+                        gc.strokePath()
+                    }
                     gc.setFillColor(textColor.cgColor)
                     gc.addPath(barPath.cgPath)
                     gc.fillPath()

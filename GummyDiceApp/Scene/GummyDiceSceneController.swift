@@ -22,6 +22,14 @@ final class GummyDiceEntityRig {
     /// Home XZ position on the dish; physics poses are relative to it.
     let homeOffset: SIMD2<Float>
     private var faceContentKey: String?
+    private var currentTheme: DiceFlavorTheme
+    private var highlightedTopFace: Int?
+    private var normalFaceTextures: [Int: TextureResource] = [:]
+    private var highlightedFaceTextures: [Int: TextureResource] = [:]
+
+    private var supportsTopFaceHighlight: Bool {
+        geometry.kind == .d8 || geometry.kind == .d12 || geometry.kind == .d20
+    }
 
     init(
         geometry: DieGeometry,
@@ -32,6 +40,7 @@ final class GummyDiceEntityRig {
     ) {
         self.geometry = geometry
         self.homeOffset = homeOffset
+        self.currentTheme = theme
 
         let shellMesh = Self.makeShellMesh(for: geometry)
         let coreMesh = Self.makeCoreMesh(for: geometry)
@@ -165,7 +174,7 @@ final class GummyDiceEntityRig {
                 let entity = ModelEntity(mesh: planeMesh)
                 let basis = simd_float3x3(columns: (u, v, n))
                 entity.orientation = simd_quatf(basis)
-                entity.position = face.center + n * 0.00045
+                entity.position = face.center + n * 0.00055
                 rotNode.addChild(entity)
                 faceEntities[face.value] = entity
 
@@ -182,6 +191,7 @@ final class GummyDiceEntityRig {
     }
 
     func applyTheme(_ theme: DiceFlavorTheme, isDarkMode: Bool, coreBoost: Float = 0, decisionFaces: [String] = DecisionFacePreset.foodFaces) {
+        self.currentTheme = theme
         var shellMat = PhysicallyBasedMaterial()
         shellMat.metallic = .init(floatLiteral: 0.0)
         shellMat.blending = .opaque
@@ -250,9 +260,11 @@ final class GummyDiceEntityRig {
         let newContentKey = "\(theme.id)|\(geometry.kind.rawValue)|\(decisionFaces.joined(separator: "|"))"
         guard faceContentKey != newContentKey else { return }
         faceContentKey = newContentKey
+        normalFaceTextures.removeAll(keepingCapacity: true)
+        highlightedFaceTextures.removeAll(keepingCapacity: true)
 
         for face in geometry.faces {
-            guard let faceEntity = faceEntities[face.value] else { continue }
+            guard faceEntities[face.value] != nil else { continue }
             let texture: TextureResource?
             switch geometry.kind {
             case .pips:
@@ -290,22 +302,76 @@ final class GummyDiceEntityRig {
                 )
             case .d8, .d12, .d20:
                 let text = "\(face.value)"
+                let poly = facePolygons2D[face.value] ?? []
                 let key = "label_\(theme.id)_\(geometry.kind.rawValue)_\(face.value)_\(text)"
                 texture = try? KawaiiFaceTextureFactory.makeLabelTexture(
                     key: key,
                     text: text,
+                    polygon2D: poly,
                     kind: geometry.kind,
-                    theme: theme
+                    theme: theme,
+                    isTopHighlighted: false
                 )
             }
             if let tex = texture {
-                var mat = UnlitMaterial()
-                mat.color = .init(tint: .white, texture: .init(tex))
-                mat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
-                mat.opacityThreshold = 0.02
-                mat.faceCulling = .back
-                faceEntity.model?.materials = [mat]
+                normalFaceTextures[face.value] = tex
             }
+        }
+        applyFaceMaterials()
+    }
+
+    /// Highlights the winning flat top face of multi-facet polyhedra (`D8/D12/D20`) at rest and gently dims
+    /// neighboring tilted faces so the true top face is immediately unmistakable in every color theme.
+    func setSettledTopFace(_ face: Int?) {
+        let target = supportsTopFaceHighlight ? face : nil
+        guard highlightedTopFace != target else { return }
+        highlightedTopFace = target
+        applyFaceMaterials()
+    }
+
+    private func applyFaceMaterials() {
+        for face in geometry.faces {
+            guard let faceEntity = faceEntities[face.value] else { continue }
+            let isTop = (highlightedTopFace == face.value)
+            let tex: TextureResource?
+            if isTop && supportsTopFaceHighlight {
+                if let cached = highlightedFaceTextures[face.value] {
+                    tex = cached
+                } else {
+                    let text = "\(face.value)"
+                    let poly = facePolygons2D[face.value] ?? []
+                    let hiKey = "label_hi_\(currentTheme.id)_\(geometry.kind.rawValue)_\(face.value)_\(text)"
+                    let created = try? KawaiiFaceTextureFactory.makeLabelTexture(
+                        key: hiKey,
+                        text: text,
+                        polygon2D: poly,
+                        kind: geometry.kind,
+                        theme: currentTheme,
+                        isTopHighlighted: true
+                    )
+                    if let created {
+                        highlightedFaceTextures[face.value] = created
+                    }
+                    tex = created ?? normalFaceTextures[face.value]
+                }
+            } else {
+                tex = normalFaceTextures[face.value]
+            }
+            guard let tex else { continue }
+
+            let opacity: Float
+            if let activeTop = highlightedTopFace, supportsTopFaceHighlight {
+                opacity = (face.value == activeTop) ? 1.0 : 0.44
+            } else {
+                opacity = 1.0
+            }
+
+            var mat = UnlitMaterial()
+            mat.color = .init(tint: .white, texture: .init(tex))
+            mat.blending = .transparent(opacity: .init(floatLiteral: opacity))
+            mat.opacityThreshold = 0.02
+            mat.faceCulling = .back
+            faceEntity.model?.materials = [mat]
         }
     }
 
@@ -400,8 +466,18 @@ final class GummyDiceSceneController {
     private var chargePulseCooldown: Float = 0
     private(set) var chargeProgress: Float = 0
 
-    // Viewport aspect ratio (width / height) for aspect-safe camera framing across iPhone and iPad
+    /// Layout clearance profile so the 3D bowl frames cleanly across narrow phones, folded/unfolded iPhone Duo,
+    /// wide single-row landscape HUDs, and half-folded Tabletop/Book split stages.
+    enum StageFramingMode: Equatable {
+        case stackedBottomHUD
+        case singleRowBottomHUD
+        case dedicatedSplitStage
+    }
+
+    // Viewport aspect ratio (width / height) & hinge posture state for iPhone Duo / iPad framing
     private var viewportAspect: Float = 0.5
+    private var framingMode: StageFramingMode = .stackedBottomHUD
+    private var hingeElevationOffsetDeg: Float = 0
 
     // Feedback controllers
     private let audio = JellyAudioSynthesizer()
@@ -524,12 +600,49 @@ final class GummyDiceSceneController {
         updateCameraFraming()
     }
 
+    func setFramingMode(_ mode: StageFramingMode) {
+        guard framingMode != mode else { return }
+        framingMode = mode
+        updateCameraFraming()
+    }
+
+    /// Subtly tracks iPhone Duo's physical hinge angle when partially open so the 3D tray feels grounded in tabletop mode.
+    func setHingeAngleDegrees(_ degrees: Double?) {
+        let targetOffset: Float
+        if let deg = degrees {
+            // Map ~85°...165° hinge opening smoothly into a gentle -5°...+2° camera elevation response
+            let normalized = Float(min(max((deg - 125.0) / 40.0, -1.0), 1.0))
+            targetOffset = normalized * 3.5 - 1.5
+        } else {
+            targetOffset = 0
+        }
+        guard abs(targetOffset - hingeElevationOffsetDeg) > 0.15 else { return }
+        hingeElevationOffsetDeg = targetOffset
+        updateCameraFraming()
+    }
+
     private func updateCameraFraming() {
         guard let camera = cameraEntity else { return }
-        // ~7% wider framing so the full 3D raised-rim shallow bowl fits cleanly on iPhone & iPad (Q7)
-        let baseDistance: Float = diceCount == 1 ? 0.402 : 0.452
-        let distance = baseDistance * max(1.0, viewportAspect * 1.12)
-        let elevRad: Float = 70.0 * .pi / 180.0
+        let tanHalfX = tan((cameraFovDegrees * .pi / 180.0) * 0.5)
+        let effectiveRadius: Float = diceCount == 1 ? 0.103 : 0.115
+        let fillX: Float = 0.84
+        let fillY: Float
+        switch framingMode {
+        case .stackedBottomHUD:
+            fillY = 0.65
+        case .singleRowBottomHUD:
+            fillY = 0.72
+        case .dedicatedSplitStage:
+            fillY = 0.84
+        }
+        let distForWidth = effectiveRadius / (fillX * tanHalfX)
+        let distForHeight = (effectiveRadius * max(viewportAspect, 0.25)) / (fillY * tanHalfX)
+        let distance = max(distForWidth, distForHeight)
+
+        // Steeper overhead framing on D20/D12 clearly separates the flat top triangle from the front-sloping neighbor
+        let baseElevDeg: Float = (dieKind == .d20) ? 76.0 : ((dieKind == .d12) ? 73.0 : 70.0)
+        let elevDeg = min(max(baseElevDeg + hingeElevationOffsetDeg, 64.0), 79.0)
+        let elevRad: Float = elevDeg * .pi / 180.0
         let azimRad = cameraAzimuthRad
         let polar = (.pi / 2) - elevRad
         let camPos = SIMD3<Float>(
@@ -548,7 +661,7 @@ final class GummyDiceSceneController {
             rig.rootXZ.removeFromParent()
         }
         session = MultiDicePhysicsSession(count: diceCount, kind: dieKind, bowl: bowl)
-        rigs = session.currentPoses.map { pose in
+        rigs = zip(session.currentPoses, session.lastSettledFaces).map { pose, face in
             let rig = GummyDiceEntityRig(
                 geometry: session.geometry,
                 homeOffset: .zero,
@@ -556,6 +669,7 @@ final class GummyDiceSceneController {
                 isDarkMode: isDarkMode,
                 decisionFaces: decisionFaces
             )
+            rig.setSettledTopFace(face)
             rig.applyPose(pose, materialKind: currentTheme.materialKind)
             diceRoot.addChild(rig.rootXZ)
             return rig
@@ -791,7 +905,11 @@ final class GummyDiceSceneController {
         let vyPt = Float(screenVelocity.dy)
         let rawWorld = rightXZ * vxPt + downXZ * vyPt
         let rawMagPt = simd_length(rawWorld)
-        let speedMeters = min(1.75, max(0.24, rawMagPt / 1150.0))
+        // Scale swipe sensitivity gently with viewport minor dimension so flicks feel consistent
+        // across folded Duo (466pt), unfolded Duo (669pt), and half-folded tabletop stage (~320pt).
+        let minDim = Float(min(viewportSize.width, viewportSize.height))
+        let velocityDivisor: Float = min(1320.0, max(760.0, minDim * 2.55))
+        let speedMeters = min(1.75, max(0.24, rawMagPt / velocityDivisor))
         let dirXZ: SIMD2<Float> = rawMagPt > 1e-4 ? (rawWorld / rawMagPt) : SIMD2<Float>(0, -1)
 
         startSessionRoll(input: .flick(velocityXZ: dirXZ * speedMeters, targetIndex: targetDieIndex))
@@ -812,6 +930,9 @@ final class GummyDiceSceneController {
         }
         hasEverRolled = true
         isRolling = true
+        for rig in rigs {
+            rig.setSettledTopFace(nil)
+        }
 
         if hapticsEnabled {
             haptics.schedule(events: events, materialKind: currentTheme.materialKind)
@@ -945,6 +1066,9 @@ final class GummyDiceSceneController {
         clearParticles()
         let share: Float = outcomes.count == 1 ? 1.0 : 0.6
         for (i, outcome) in outcomes.enumerated() where i < session.currentPoses.count {
+            if i < rigs.count {
+                rigs[i].setSettledTopFace(outcome.face)
+            }
             spawnOutcomeParticles(
                 mood: outcome.mood,
                 restXZ: session.currentPoses[i].positionXZ,
