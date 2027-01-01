@@ -666,6 +666,329 @@ enum KawaiiFaceTextureFactory {
         }
         return uiImage.cgImage!
     }
+
+    /// Generates and caches a crisp 512x1024 traditional fortune-stick tablet texture for the 3D lottery shaker.
+    @MainActor
+    static func makeFortuneStickTexture(
+        item: LotteryStickItem,
+        theme: DiceFlavorTheme
+    ) throws -> TextureResource {
+        let key = "stick_\(theme.id)_\(item.subtitle)_\(item.title)"
+        if let cached = faceTextureCache[key] {
+            return cached
+        }
+        let cgImage = renderFortuneStickCGImage(item: item, theme: theme)
+        let tex = try TextureResource(image: cgImage, withName: key, options: .init(semantic: .color))
+        faceTextureCache[key] = tex
+        return tex
+    }
+
+    static func renderFortuneStickCGImage(
+        item: LotteryStickItem,
+        theme: DiceFlavorTheme,
+        width: Int = 512,
+        height: Int = 1024
+    ) -> CGImage {
+        let size = CGSize(width: width, height: height)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let style = FaceStyle(materialKind: theme.materialKind)
+
+        let cardBg: UIColor
+        let borderColor: UIColor
+        let capColor: UIColor
+        let titleColor: UIColor
+        let subtitleBg: UIColor
+        let subtitleColor: UIColor
+        let grainColor: UIColor
+
+        switch style {
+        case .kawaii:
+            cardBg = RGBColor(hex: 0xFFFDF9).uiColor
+            capColor = theme.pipAccentColor.uiColor
+            borderColor = theme.pipAccentColor.uiColor.withAlphaComponent(0.70)
+            titleColor = theme.pipAccentColor.darker(by: 0.42).uiColor
+            subtitleBg = theme.shellColor.uiColor.withAlphaComponent(0.32)
+            subtitleColor = theme.pipAccentColor.darker(by: 0.30).uiColor
+            grainColor = theme.shellColor.uiColor.withAlphaComponent(0.10)
+        case .carved:
+            cardBg = RGBColor(hex: 0xF8EBD4).uiColor
+            capColor = RGBColor(hex: 0xC83B2B).uiColor
+            borderColor = RGBColor(hex: 0x8B5A2B).uiColor.withAlphaComponent(0.68)
+            titleColor = RGBColor(hex: 0x2F190A).uiColor
+            subtitleBg = RGBColor(hex: 0x8B5A2B).uiColor.withAlphaComponent(0.14)
+            subtitleColor = RGBColor(hex: 0x5A3519).uiColor
+            grainColor = RGBColor(hex: 0x8B5A2B).uiColor.withAlphaComponent(0.08)
+        case .porcelain:
+            cardBg = RGBColor(hex: 0xFCFBF7).uiColor
+            capColor = RGBColor(hex: 0xC8102E).uiColor
+            borderColor = RGBColor(hex: 0x1F3A5F).uiColor.withAlphaComponent(0.72)
+            titleColor = RGBColor(hex: 0x132847).uiColor
+            subtitleBg = RGBColor(hex: 0x1F3A5F).uiColor.withAlphaComponent(0.10)
+            subtitleColor = RGBColor(hex: 0x1F3A5F).uiColor
+            grainColor = RGBColor(hex: 0x1F3A5F).uiColor.withAlphaComponent(0.05)
+        case .frosted:
+            cardBg = RGBColor(hex: 0xF0F9FF).uiColor
+            capColor = RGBColor(hex: 0x1662A0).uiColor
+            borderColor = RGBColor(hex: 0x2B7FB8).uiColor.withAlphaComponent(0.75)
+            titleColor = RGBColor(hex: 0x0A3563).uiColor
+            subtitleBg = RGBColor(hex: 0x7CC8F2).uiColor.withAlphaComponent(0.28)
+            subtitleColor = RGBColor(hex: 0x0E4B85).uiColor
+            grainColor = RGBColor(hex: 0x2B7FB8).uiColor.withAlphaComponent(0.07)
+        case .enamel:
+            cardBg = RGBColor(hex: 0x24180D).uiColor
+            capColor = RGBColor(hex: 0xC9983A).uiColor
+            borderColor = RGBColor(hex: 0xE6C36E).uiColor.withAlphaComponent(0.85)
+            titleColor = RGBColor(hex: 0xFFF4D4).uiColor
+            subtitleBg = RGBColor(hex: 0xD4A64A).uiColor.withAlphaComponent(0.24)
+            subtitleColor = RGBColor(hex: 0xF7DFA0).uiColor
+            grainColor = RGBColor(hex: 0xE6C36E).uiColor.withAlphaComponent(0.08)
+        }
+
+        let uiImage = renderer.image { ctx in
+            let gc = ctx.cgContext
+            let w = CGFloat(width)
+            let h = CGFloat(height)
+            let outerRect = CGRect(x: 0, y: 0, width: w, height: h)
+
+            // Base bamboo/material fortune-stick face
+            gc.setFillColor(cardBg.cgColor)
+            gc.fill(outerRect)
+
+            // Subtle vertical bamboo-fiber lines
+            gc.setStrokeColor(grainColor.cgColor)
+            gc.setLineWidth(3)
+            for i in 1..<14 {
+                let x = w * CGFloat(i) / 14.0
+                gc.move(to: CGPoint(x: x, y: h * 0.13))
+                gc.addLine(to: CGPoint(x: x, y: h))
+            }
+            gc.strokePath()
+
+            // Traditional colored lacquer top tip cap
+            let capHeight = h * 0.135
+            gc.setFillColor(capColor.cgColor)
+            gc.fill(CGRect(x: 0, y: 0, width: w, height: capHeight))
+
+            // Fine decorative gold/white hairline under top cap
+            gc.setFillColor(UIColor.white.withAlphaComponent(0.55).cgColor)
+            gc.fill(CGRect(x: w * 0.12, y: capHeight - 10, width: w * 0.76, height: 4))
+
+            // Crisp inset fortune-tablet frame
+            let frameRect = CGRect(x: w * 0.085, y: capHeight + h * 0.035, width: w * 0.83, height: h - capHeight - h * 0.075)
+            let framePath = UIBezierPath(roundedRect: frameRect, cornerRadius: 28)
+            gc.setStrokeColor(borderColor.cgColor)
+            gc.setLineWidth(7)
+            gc.addPath(framePath.cgPath)
+            gc.strokePath()
+
+            let innerFrameRect = frameRect.insetBy(dx: 12, dy: 12)
+            let innerPath = UIBezierPath(roundedRect: innerFrameRect, cornerRadius: 20)
+            gc.setStrokeColor(borderColor.withAlphaComponent(0.32).cgColor)
+            gc.setLineWidth(2.5)
+            gc.addPath(innerPath.cgPath)
+            gc.strokePath()
+
+            // Top category pill badge inside frame
+            let design: UIFontDescriptor.SystemDesign = (style == .kawaii || style == .frosted) ? .rounded : .serif
+            func makeFont(_ sz: CGFloat, weight: UIFont.Weight) -> UIFont {
+                let base = UIFont.systemFont(ofSize: sz, weight: weight)
+                if let desc = base.fontDescriptor.withDesign(design) {
+                    return UIFont(descriptor: desc, size: sz)
+                }
+                return base
+            }
+
+            let subText = item.subtitle.isEmpty ? "幸运签" : item.subtitle
+            let subFont = makeFont(34, weight: .semibold)
+            let subAttrs: [NSAttributedString.Key: Any] = [
+                .font: subFont,
+                .foregroundColor: subtitleColor,
+            ]
+            let subSize = (subText as NSString).size(withAttributes: subAttrs)
+            let pillW = min(innerFrameRect.width - 28, subSize.width + 44)
+            let pillH: CGFloat = 56
+            let pillRect = CGRect(
+                x: (w - pillW) * 0.5,
+                y: innerFrameRect.minY + 24,
+                width: pillW,
+                height: pillH
+            )
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH * 0.5)
+            gc.setFillColor(subtitleBg.cgColor)
+            gc.addPath(pillPath.cgPath)
+            gc.fillPath()
+            (subText as NSString).draw(
+                in: CGRect(
+                    x: pillRect.midX - subSize.width * 0.5,
+                    y: pillRect.midY - subSize.height * 0.5,
+                    width: subSize.width,
+                    height: subSize.height
+                ),
+                withAttributes: subAttrs
+            )
+
+            // Main dish/decision title area
+            let contentTop = pillRect.maxY + 22
+            let contentBottom = innerFrameRect.maxY - 56
+            let contentHeight = max(120, contentBottom - contentTop)
+            let contentWidth = innerFrameRect.width - 36
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let hasLatinOrDigit = title.unicodeScalars.contains { scalar in
+                scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar))
+            }
+
+            if !hasLatinOrDigit && title.count >= 2 && title.count <= 7 {
+                // Authentic vertical temple fortune-stick typography (one crisp bold glyph per row)
+                let chars = Array(title).map(String.init)
+                let count = CGFloat(chars.count)
+                let maxCharSize = min(116, (contentHeight / count) * 0.86, contentWidth * 0.82)
+                let font = makeFont(maxCharSize, weight: .heavy)
+                let step = min(maxCharSize * 1.12, contentHeight / count)
+                let totalSpan = step * count
+                let startY = contentTop + (contentHeight - totalSpan) * 0.5
+
+                for (idx, ch) in chars.enumerated() {
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: font,
+                        .foregroundColor: titleColor,
+                    ]
+                    let sz = (ch as NSString).size(withAttributes: attrs)
+                    let cy = startY + (CGFloat(idx) + 0.5) * step
+                    let rect = CGRect(x: (w - sz.width) * 0.5, y: cy - sz.height * 0.5, width: sz.width, height: sz.height)
+                    (ch as NSString).draw(in: rect, withAttributes: attrs)
+                }
+            } else {
+                // Clean centered multi-line horizontal layout for longer titles or Latin/digit names
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = .center
+                paragraph.lineBreakMode = .byWordWrapping
+                paragraph.lineSpacing = 12
+
+                var fontSize: CGFloat = 86
+                var chosenFont = makeFont(fontSize, weight: .heavy)
+                while fontSize > 34 {
+                    let candidate = makeFont(fontSize, weight: .heavy)
+                    let bounds = (title as NSString).boundingRect(
+                        with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
+                        options: [.usesLineFragmentOrigin, .usesFontLeading],
+                        attributes: [.font: candidate, .paragraphStyle: paragraph],
+                        context: nil
+                    )
+                    chosenFont = candidate
+                    if bounds.height <= contentHeight && bounds.width <= contentWidth {
+                        break
+                    }
+                    fontSize -= 3
+                }
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: chosenFont,
+                    .foregroundColor: titleColor,
+                    .paragraphStyle: paragraph,
+                ]
+                let bounds = (title as NSString).boundingRect(
+                    with: CGSize(width: contentWidth, height: contentHeight),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attrs,
+                    context: nil
+                )
+                let drawRect = CGRect(
+                    x: (w - contentWidth) * 0.5,
+                    y: contentTop + (contentHeight - bounds.height) * 0.5,
+                    width: contentWidth,
+                    height: bounds.height + 6
+                )
+                (title as NSString).draw(in: drawRect, withAttributes: attrs)
+            }
+
+            // Bottom decorative fortune diamond stamp
+            let stampY = innerFrameRect.maxY - 28
+            let stampR: CGFloat = 11
+            let diamond = UIBezierPath()
+            diamond.move(to: CGPoint(x: w * 0.5, y: stampY - stampR))
+            diamond.addLine(to: CGPoint(x: w * 0.5 + stampR, y: stampY))
+            diamond.addLine(to: CGPoint(x: w * 0.5, y: stampY + stampR))
+            diamond.addLine(to: CGPoint(x: w * 0.5 - stampR, y: stampY))
+            diamond.close()
+            gc.setFillColor(capColor.withAlphaComponent(0.85).cgColor)
+            gc.addPath(diamond.cgPath)
+            gc.fillPath()
+        }
+        return uiImage.cgImage!
+    }
+
+    /// Generates and caches a crisp 512x512 circular emblem plaque for the front of the 3D fortune-stick shaker.
+    @MainActor
+    static func makeShakerEmblemTexture(
+        glyph: String,
+        theme: DiceFlavorTheme
+    ) throws -> TextureResource {
+        let key = "shaker_emblem_\(theme.id)_\(glyph)"
+        if let cached = faceTextureCache[key] {
+            return cached
+        }
+        let size = CGSize(width: 512, height: 512)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let style = FaceStyle(materialKind: theme.materialKind)
+
+        let bgColor: UIColor
+        let ringColor: UIColor
+        let glyphColor: UIColor
+        switch style {
+        case .kawaii:
+            bgColor = UIColor.white.withAlphaComponent(0.92)
+            ringColor = theme.pipAccentColor.uiColor
+            glyphColor = theme.pipAccentColor.darker(by: 0.30).uiColor
+        case .carved:
+            bgColor = RGBColor(hex: 0xF8EBD4).uiColor
+            ringColor = RGBColor(hex: 0xC83B2B).uiColor
+            glyphColor = RGBColor(hex: 0x331B0B).uiColor
+        case .porcelain:
+            bgColor = RGBColor(hex: 0xFCFBF7).uiColor
+            ringColor = RGBColor(hex: 0xC8102E).uiColor
+            glyphColor = RGBColor(hex: 0x142A4A).uiColor
+        case .frosted:
+            bgColor = RGBColor(hex: 0xEBF7FF).uiColor.withAlphaComponent(0.94)
+            ringColor = RGBColor(hex: 0x1662A0).uiColor
+            glyphColor = RGBColor(hex: 0x0B3B6E).uiColor
+        case .enamel:
+            bgColor = RGBColor(hex: 0x24180D).uiColor
+            ringColor = RGBColor(hex: 0xF2D37D).uiColor
+            glyphColor = RGBColor(hex: 0xFFF4D4).uiColor
+        }
+
+        let uiImage = renderer.image { ctx in
+            let gc = ctx.cgContext
+            gc.clear(CGRect(origin: .zero, size: size))
+            let discRect = CGRect(x: 34, y: 34, width: 444, height: 444)
+            gc.setFillColor(bgColor.cgColor)
+            gc.fillEllipse(in: discRect)
+
+            gc.setStrokeColor(ringColor.cgColor)
+            gc.setLineWidth(16)
+            gc.strokeEllipse(in: discRect.insetBy(dx: 10, dy: 10))
+
+            gc.setStrokeColor(ringColor.withAlphaComponent(0.45).cgColor)
+            gc.setLineWidth(5)
+            gc.strokeEllipse(in: discRect.insetBy(dx: 30, dy: 30))
+
+            let design: UIFontDescriptor.SystemDesign = (style == .kawaii || style == .frosted) ? .rounded : .serif
+            let base = UIFont.systemFont(ofSize: 224, weight: .heavy)
+            let font = base.fontDescriptor.withDesign(design).map { UIFont(descriptor: $0, size: 224) } ?? base
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: glyphColor,
+            ]
+            let sz = (glyph as NSString).size(withAttributes: attrs)
+            (glyph as NSString).draw(
+                in: CGRect(x: 256 - sz.width * 0.5, y: 256 - sz.height * 0.5, width: sz.width, height: sz.height),
+                withAttributes: attrs
+            )
+        }
+        let tex = try TextureResource(image: uiImage.cgImage!, withName: key, options: .init(semantic: .color))
+        faceTextureCache[key] = tex
+        return tex
+    }
 }
 
 extension RGBColor {

@@ -10,6 +10,7 @@ struct ContentView: View {
     @AppStorage("gummyDice.dieKind") private var dieKindRaw: String = DieKind.pips.rawValue
     @AppStorage("gummyDice.decisionPreset") private var decisionPresetRaw: String = DecisionFacePreset.food.rawValue
     @AppStorage("gummyDice.decisionCustomFaces") private var decisionCustom: String = DecisionFacePreset.encodeCustom(DecisionFacePreset.foodFaces)
+    @AppStorage("gummyDice.lotteryConfig") private var lotteryConfigRaw: String = ""
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,6 +29,10 @@ struct ContentView: View {
 
     private var activeDecisionPreset: DecisionFacePreset {
         DecisionFacePreset(rawValue: decisionPresetRaw) ?? .food
+    }
+
+    private var activeLotteryConfig: DecisionLotteryConfig {
+        DecisionLotteryConfig.decode(lotteryConfigRaw, legacyCustomFaces: decisionCustom)
     }
 
     private var isDarkMode: Bool {
@@ -116,7 +121,16 @@ struct ContentView: View {
         }
         .modifier(DuoHingeObserverModifier(controller: controller))
         .sheet(isPresented: $showDecisionSheet) {
-            DecisionFacesSheet(presetRaw: $decisionPresetRaw, customStored: $decisionCustom)
+            DecisionFacesSheet(
+                presetRaw: $decisionPresetRaw,
+                lotteryConfigRaw: $lotteryConfigRaw,
+                legacyCustomFaces: decisionCustom,
+                remainingCount: controller.lotteryRemainingCount,
+                totalCount: controller.lotteryTotalCount,
+                onResetDrawnHistory: {
+                    controller.resetLotteryDrawnHistory()
+                }
+            )
         }
         .onAppear {
             syncPreferences()
@@ -127,6 +141,7 @@ struct ContentView: View {
         .onChange(of: dieKindRaw) { _, _ in syncPreferences() }
         .onChange(of: decisionPresetRaw) { _, _ in syncPreferences() }
         .onChange(of: decisionCustom) { _, _ in syncPreferences() }
+        .onChange(of: lotteryConfigRaw) { _, _ in syncPreferences() }
         .onChange(of: reduceMotion) { _, _ in syncPreferences() }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -177,12 +192,17 @@ struct ContentView: View {
             Spacer()
 
             if !controller.hasEverRolled {
-                Text("轻点一下")
+                Text(activeKind == .decision ? "轻点或摇一摇抽签" : "轻点一下")
                     .font(.system(.subheadline, design: .rounded, weight: .medium))
                     .foregroundStyle(isDarkMode ? Color.white.opacity(0.45) : Color.black.opacity(0.32))
-                    .padding(.bottom, singleRowBottom ? 12 : 18)
+                    .padding(.bottom, singleRowBottom ? 8 : 12)
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            }
+
+            if activeKind == .decision {
+                lotteryPoolStatusPill
+                    .padding(.bottom, singleRowBottom ? 8 : 10)
             }
 
             if singleRowBottom {
@@ -204,10 +224,13 @@ struct ContentView: View {
 
     /// Flat bottom control deck when iPhone Duo is half-folded in Tabletop (laptop) posture.
     private func tabletopControlDeck(width: CGFloat) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             topRightControls
             Spacer(minLength: 4)
             tabletopRollButton
+            if activeKind == .decision {
+                lotteryPoolStatusPill
+            }
             if width >= 620 {
                 HStack(spacing: 12) {
                     kindCapsule
@@ -228,10 +251,13 @@ struct ContentView: View {
 
     /// Side control panel when iPhone Duo is half-folded in Book (vertical crease) posture.
     private func bookControlDeck(width: CGFloat) -> some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             topRightControls
             Spacer(minLength: 8)
             tabletopRollButton
+            if activeKind == .decision {
+                lotteryPoolStatusPill
+            }
             VStack(spacing: 12) {
                 if width < 365 {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -254,9 +280,13 @@ struct ContentView: View {
             controller.triggerRoll()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: controller.isRolling ? "sparkles" : "dice.fill")
+                Image(systemName: controller.isRolling ? "sparkles" : (activeKind == .decision ? "wand.and.stars" : "dice.fill"))
                     .font(.system(size: 18, weight: .bold))
-                Text(controller.isRolling ? "滚动中…" : "掷骰")
+                Text(
+                    activeKind == .decision
+                        ? (controller.isRolling ? "摇签中…" : "摇签")
+                        : (controller.isRolling ? "滚动中…" : "掷骰")
+                )
                     .font(.system(size: 18, weight: .bold, design: .rounded))
             }
             .foregroundStyle(Color.white)
@@ -501,11 +531,41 @@ struct ContentView: View {
         .shadow(color: Color.black.opacity(isDarkMode ? 0.30 : 0.08), radius: 14, y: 6)
     }
 
+    private var lotteryPoolStatusPill: some View {
+        Button {
+            showDecisionSheet = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                let countText = activeLotteryConfig.noRepeat
+                    ? "\(activeDecisionPreset.displayName) · 剩 \(controller.lotteryRemainingCount)/\(controller.lotteryTotalCount) 签"
+                    : "\(activeDecisionPreset.displayName) · \(controller.lotteryTotalCount) 签池"
+                Text(countText)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .opacity(0.65)
+            }
+            .foregroundStyle(isDarkMode ? Color.white.opacity(0.88) : activeTheme.pipAccentColor.swiftUIColor)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(isDarkMode ? 0.16 : 0.72), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("管理抽签池")
+    }
+
     private func syncPreferences() {
         controller.soundEnabled = soundEnabled
         controller.hapticsEnabled = hapticsEnabled
         controller.reduceMotion = reduceMotion
         controller.setDecisionFaces(activeDecisionPreset.faces(custom: decisionCustom))
+        controller.setLotteryConfiguration(preset: activeDecisionPreset, config: activeLotteryConfig)
         controller.setDieKind(activeKind)
         controller.setDiceCount(diceCount)
     }
